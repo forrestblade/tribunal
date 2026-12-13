@@ -1,7 +1,15 @@
 // A fake Discord world for driving the bot end to end: a guild with members, a court
 // channel that records posts and edits, a log channel, and helpers that emit interactions
 // and messages the way discord.js would. No network, no token.
-import { Collection, Events, type Guild, type GuildTextBasedChannel, type Interaction } from "discord.js";
+import {
+  Collection,
+  DiscordAPIError,
+  Events,
+  RESTJSONErrorCodes,
+  type Guild,
+  type GuildTextBasedChannel,
+  type Interaction,
+} from "discord.js";
 import { vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { Actions } from "../src/discord/actions.js";
@@ -21,10 +29,42 @@ export const START = Date.UTC(2026, 2, 1, 12);
 export const time = { now: START };
 const clock = () => time.now;
 
-export const config = parseConfig(
-  { applicationId: "1", guildId: "100", courtChannelId: "200", logChannelId: "300", shadow: false },
-  { DISCORD_TOKEN: "t" },
-);
+const configFor = (shadow: boolean) =>
+  parseConfig(
+    { applicationId: "1", guildId: "100", courtChannelId: "200", logChannelId: "300", shadow },
+    { DISCORD_TOKEN: "t" },
+  );
+export const config = configFor(false);
+
+/**
+ * What lives on Discord's side and so outlasts the bot: the members, the posts in the
+ * court and log channels, the ban list and every call the bot made. Pass the same one
+ * to a second world() to model a restart.
+ */
+export function discordState() {
+  return {
+    calls: [] as string[],
+    members: new Collection<string, FakeMember>(),
+    posted: [] as { id: string; payload: unknown; edits: unknown[] }[],
+    logs: [] as string[],
+    banned: new Set<string>(),
+  };
+}
+export type DiscordState = ReturnType<typeof discordState>;
+
+export interface WorldOptions {
+  /** A database file, so a second world can reopen it. Defaults to an in-memory database. */
+  dbPath?: string;
+  /** Discord's side, shared with an earlier world to model a restart. */
+  discord?: DiscordState;
+  shadow?: boolean;
+  /** Leave the live parts unbuilt; call ready() to run the bot's own startup instead. */
+  boot?: boolean;
+}
+
+/** An error the way discord.js throws it for a REST call Discord refused. */
+export const apiError = (code: number, message: string, status = 404) =>
+  new DiscordAPIError({ code, message }, code, status, "GET", "/fake", {});
 
 export interface FakeMember {
   id: string;
@@ -40,9 +80,10 @@ export interface FakeMember {
   kick: ReturnType<typeof vi.fn>;
 }
 
-export function world() {
-  const calls: string[] = [];
-  const members = new Collection<string, FakeMember>();
+export function world(opts: WorldOptions = {}) {
+  const discord = opts.discord ?? discordState();
+  const { calls, members, posted, logs, banned } = discord;
+  const config = opts.shadow === undefined ? configFor(false) : configFor(opts.shadow);
   const guild = {
     id: "100",
     name: "Test",
@@ -50,10 +91,19 @@ export function world() {
     members: {
       me: { roles: { highest: {} } },
       fetch: vi.fn(async (id?: string) =>
-        id ? (members.get(id) ?? Promise.reject(new Error("Unknown Member"))) : members,
+        id
+          ? (members.get(id) ?? Promise.reject(apiError(RESTJSONErrorCodes.UnknownMember, "Unknown Member")))
+          : members,
       ),
-      ban: vi.fn(async () => calls.push("ban")),
-      unban: vi.fn(async () => calls.push("unban")),
+      ban: vi.fn(async (id: string) => {
+        banned.add(id);
+        members.delete(id);
+        calls.push("ban");
+      }),
+      unban: vi.fn(async (id: string) => {
+        banned.delete(id);
+        calls.push("unban");
+      }),
     },
     channels: { fetch: vi.fn() },
     voiceStates: { cache: new Collection() },
@@ -82,9 +132,9 @@ export function world() {
     return m;
   };
 
-  const posted: { id: string; payload: unknown; edits: unknown[] }[] = [];
   const channel = {
     id: "200",
+    isTextBased: () => true,
     send: vi.fn(async (payload: unknown) => {
       const msg = { id: `m${posted.length + 1}`, channelId: "200", payload, edits: [] as unknown[] };
       posted.push(msg);
@@ -98,10 +148,17 @@ export function world() {
       }),
     },
   };
-  const logs: string[] = [];
-  const logChannel = { id: "300", send: vi.fn(async (p: { content: string }) => logs.push(p.content)) };
+  const logChannel = {
+    id: "300",
+    isTextBased: () => true,
+    send: vi.fn(async (p: { content: string }) => logs.push(p.content)),
+  };
 
-  const store = new Store(":memory:");
+  guild.channels.fetch.mockImplementation(async (id: string) =>
+    id === channel.id ? channel : id === logChannel.id ? logChannel : null,
+  );
+
+  const store = new Store(opts.dbPath ?? ":memory:");
   const engine = new Engine(store, config.policy, config.shadow, clock);
   const bot = new Bot(config, store, engine, clock);
   const g = guild as unknown as Guild;
@@ -119,15 +176,17 @@ export function world() {
     now: clock,
   });
   const drafts = new Drafts(clock);
-  bot.attach({
-    guild: g,
-    court,
-    actions,
-    drafts,
-    interactions: new Interactions({ config, guild: g, store, engine, court, drafts, now: clock }),
-    mentions: new MentionFiling(bot.client, drafts),
-    noContact: new NoContactGuard({ client: bot.client, store, court, guildName: "Test", shadow, now: clock }),
-  });
+  if (!opts.boot) {
+    bot.attach({
+      guild: g,
+      court,
+      actions,
+      drafts,
+      interactions: new Interactions({ config, guild: g, store, engine, court, drafts, now: clock }),
+      mentions: new MentionFiling(bot.client, drafts),
+      noContact: new NoContactGuard({ client: bot.client, store, court, guildName: "Test", shadow, now: clock }),
+    });
+  }
 
   const emit = async (i: Record<string, unknown>) => {
     const full = {
@@ -208,7 +267,39 @@ export function world() {
     return { m, replies };
   };
 
+  /** Run the bot's own startup, as discord.js does once it has logged in. */
+  const ready = async () => {
+    (bot.client as unknown as { guilds: unknown }).guilds = { fetch: vi.fn(async () => guild) };
+    bot.client.emit(Events.ClientReady, bot.client as never);
+    for (let n = 0; n < 10; n++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  /** Someone joins (or rejoins) the server, delivered like discord.js would. */
+  const join = async (id: string, over: Partial<FakeMember> = {}) => {
+    const m = addMember(id, { joinedTimestamp: time.now, ...over });
+    bot.client.emit(Events.GuildMemberAdd, m as never);
+    for (let n = 0; n < 4; n++) await new Promise((r) => setTimeout(r, 0));
+    return m;
+  };
+
+  /** Someone lifts a ban by hand in Discord's server settings. */
+  const unbanByHand = async (id: string) => {
+    banned.delete(id);
+    bot.client.emit(Events.GuildBanRemove, { user: { id }, guild } as never);
+    for (let n = 0; n < 4; n++) await new Promise((r) => setTimeout(r, 0));
+  };
+
   return {
+    discord,
+    config,
+    banned,
+    ready,
+    join,
+    unbanByHand,
+    stop: async () => {
+      await bot.stop();
+      store.close();
+    },
     bot,
     guild,
     store,
