@@ -386,3 +386,60 @@ describe("shadow mode", () => {
     expect(engine.level("T")).toBe(0);
   });
 });
+
+describe("housekeeping", () => {
+  const banT = (shadow = false) => {
+    const c = expectOk(file("warn"));
+    store.addStrike({ userId: "T", caseId: c.id, level: 5, imposedAt: now, endsAt: now + 30 * DAY, shadow });
+    store.addBan({ userId: "T", caseId: c.id, imposedAt: now, until: now + 30 * DAY, shadow });
+    store.schedule("unban", "T", c.id, now + 30 * DAY);
+    return c;
+  };
+
+  it("lifts a due ban only if it is still the ban that was scheduled", () => {
+    const c = banT();
+    now += 30 * DAY;
+    expect(engine.liftDueBan("T", c.id + 99)).toBeNull();
+    expect(store.activeBan("T", false)).not.toBeNull();
+    expect(engine.liftDueBan("T", c.id)?.id).toBe(c.id);
+    expect(store.activeBan("T", false)).toBeNull();
+    expect(engine.liftDueBan("T", c.id)).toBeNull();
+  });
+
+  it("handles a ban lifted by hand: ends the strike and cancels the unban", () => {
+    banT();
+    now += 2 * DAY;
+    engine.banLiftedElsewhere("T");
+    expect(store.activeBan("T", false)).toBeNull();
+    expect(store.dueScheduled(now + 100 * DAY)).toHaveLength(0);
+    expect(store.strikes("T", false)[0]?.endsAt).toBe(now);
+    expect(engine.appealable()).toEqual([]);
+  });
+
+  it("lists banned members for appeals", () => {
+    const c = banT();
+    expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY }]);
+  });
+
+  it("reports the breaker pause and its end", () => {
+    expect(engine.breakerPausedUntil()).toBeNull();
+    for (let i = 1; i <= 6; i++) file("warn", { target: by(`V${i}`), proposer: by(`V${i + 6}`) });
+    expect(engine.breakerPausedUntil()).toBe(now + 60 * MIN);
+    now += 60 * MIN;
+    expect(engine.breakerPausedUntil()).toBeNull();
+  });
+
+  it("lets only the accused make a statement, and only while open", () => {
+    const c = expectOk(file("warn"));
+    expect(engine.canMakeStatement(c, "T")).toBe(true);
+    expect(engine.canMakeStatement(c, "P")).toBe(false);
+    expect(engine.canMakeStatement(c, "V1")).toBe(false);
+    expect(engine.canMakeStatement({ ...c, status: "passed" }, "T")).toBe(false);
+  });
+
+  it("offers newcomers their track and members the cool-off plus the next level", () => {
+    members.push(member("N", { joinedAt: now - 2 * DAY }));
+    expect(engine.allowedSteps(by("N")).map((s) => s.id)).toEqual(DEFAULT_POLICY.newcomerSteps.map((s) => s.id));
+    expect(engine.allowedSteps(by("T")).map((s) => s.id)).toEqual(["cooloff", "warn"]);
+  });
+});
