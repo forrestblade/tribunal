@@ -349,6 +349,32 @@ describe("restarts", () => {
     expect(after.discord.calls).toEqual(["dm", "ban"]);
   });
 
+  it("carries out a vote that was decided just before a crash", async () => {
+    const before = server();
+    await climb(before, 4);
+    before.discord.calls.length = 0;
+    const id = await fileCase(before, "ban-30d");
+    await vote(before, id, voters.slice(0, 9));
+    // The deciding vote is saved, then the process dies before it reaches Discord.
+    const r = before.engine.vote(id, "V10", "yes");
+    expect(r.ok && r.value.settled?.passed).toBe(true);
+    await shutdown(before);
+
+    const after = boot(before.discord, { boot: true });
+    await after.ready();
+    expect(after.discord.calls).toEqual(["dm", "ban"]);
+    expect(after.banned.has(T)).toBe(true);
+    const card = after.discord.posted.find((p) => p.id === after.store.getCase(id)!.messageId)!;
+    expect((card.edits.at(-1) as { components: unknown[] }).components).toEqual([]);
+    expect(after.discord.logs.at(-1)).toMatch(new RegExp(`^Case #${id}: Ban 30 days passed 10-0\\.`));
+
+    // And only once.
+    await shutdown(after);
+    const again = boot(before.discord, { boot: true });
+    await again.ready();
+    expect(again.discord.calls).toEqual(["dm", "ban"]);
+  });
+
   it("posts the card for a case filed just before a crash, and the vote goes on from there", async () => {
     const before = server();
     // The case is in the database but the bot died before the card went out.

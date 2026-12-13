@@ -148,6 +148,7 @@ export class Bot {
     await fetchMembers(guild, this.store);
     this.resyncVoice(guild);
     await court.repostMissing();
+    await court.finishUnacted();
 
     this.timer = setInterval(() => void this.tick(), TICK_MS);
     logger.info(`ready as ${this.client.user?.tag} in ${guild.name}; ${shadow ? "TRIAL RUN (shadow)" : "LIVE"}`);

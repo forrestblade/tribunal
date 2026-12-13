@@ -540,7 +540,14 @@ export class Engine {
     const passed = decision === "pass";
     if (!this.store.closeCase(c.id, passed ? "passed" : "failed", this.now())) return null;
     const closed = this.store.getCase(c.id)!;
-    return { case: closed, passed, effects: passed ? this.recordOutcome(closed) : [] };
+    const effects = passed ? this.recordOutcome(closed) : [];
+    this.store.setEffects(c.id, effects);
+    return { case: closed, passed, effects };
+  }
+
+  /** Cases that closed but were never carried out in Discord, because the bot stopped in between. */
+  unacted(): Settled[] {
+    return this.store.unacted().map((u) => ({ case: u.case, passed: u.case.status === "passed", effects: u.effects }));
   }
 
   private recordOutcome(c: CaseRecord): Effect[] {

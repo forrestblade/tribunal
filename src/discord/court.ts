@@ -67,6 +67,8 @@ export class Court {
   /** Apply what a settled case decided, replace its card with the result, and log it. */
   async settle(s: Settled): Promise<void> {
     const notes = await this.actions.applyAll(s.effects, s.case);
+    // Marked before the card and the log: re-applying a punishment is worse than a stale card.
+    this.store.markActed(s.case.id, this.now());
     const tally = this.engine.tally(s.case);
     const card = closedCard(s.case, this.policy, tally, this.store.statements(s.case.id), s.effects, notes);
     const message = s.case.messageId ? await this.channel.messages.fetch(s.case.messageId).catch(() => null) : null;
@@ -94,6 +96,13 @@ export class Court {
         this.store.schedule("unban", job.userId, job.caseId, retryAt);
         await this.log(unbanRetryLogLine(job.caseId, job.userId, retryAt, notes));
       }
+    }
+  }
+
+  /** Carry out cases that were decided just before the bot stopped. */
+  async finishUnacted(): Promise<void> {
+    for (const s of this.engine.unacted()) {
+      await this.settle(s).catch((e) => logger.error(`could not settle case #${s.case.id}`, e));
     }
   }
 

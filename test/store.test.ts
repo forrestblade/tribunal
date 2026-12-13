@@ -128,4 +128,32 @@ describe("Store", () => {
     expect(b.dueScheduled(6000)).toHaveLength(1);
     b.close();
   });
+
+  it("lists a closed case as not carried out until it is marked", () => {
+    const s = new Store(":memory:");
+    s.insertCase(newCase());
+    s.closeCase(1, "passed", 1500);
+    s.setEffects(1, [{ type: "warn", userId: "T" }]);
+    expect(s.unacted()).toMatchObject([{ case: { id: 1 }, effects: [{ type: "warn", userId: "T" }] }]);
+    s.markActed(1, 1600);
+    expect(s.unacted()).toEqual([]);
+  });
+
+  it("does not carry out old cases again when an existing database is upgraded", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tribunal-"));
+    dirs.push(dir);
+    const path = join(dir, "t.db");
+    const a = new Store(path);
+    a.insertCase(newCase());
+    a.insertCase(newCase({ targetId: "U" }));
+    a.closeCase(1, "passed", 1500);
+    // Turn it back into a database from before the effects and acted_at columns.
+    a.db.exec("ALTER TABLE cases DROP COLUMN effects; ALTER TABLE cases DROP COLUMN acted_at; PRAGMA user_version = 1");
+    a.close();
+    const b = new Store(path);
+    expect(b.unacted()).toEqual([]);
+    b.closeCase(2, "failed", 1700);
+    expect(b.unacted().map((u) => u.case.id)).toEqual([2]);
+    b.close();
+  });
 });

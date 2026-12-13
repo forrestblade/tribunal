@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { Effect } from "./engine/engine.js";
 import type { Session } from "./engine/witness.js";
 import type {
   BanRecord,
@@ -118,6 +119,13 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (case_id, user_id)
   );
   CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
+  // What a closed case decided, and when that was carried out in Discord, so a crash in between
+  // is finished at the next start. Cases closed before this column existed count as carried out.
+  `
+  ALTER TABLE cases ADD COLUMN effects TEXT;
+  ALTER TABLE cases ADD COLUMN acted_at INTEGER;
+  UPDATE cases SET acted_at = closed_at WHERE status != 'open';
   `,
 ];
 
@@ -359,6 +367,23 @@ export class Store {
   closeCase(id: number, status: "passed" | "failed", at: number): boolean {
     const r = this.run("UPDATE cases SET status = ?, closed_at = ? WHERE id = ? AND status = 'open'", status, at, id);
     return r.changes === 1;
+  }
+
+  /** Record what a case decided, in the transaction that closes it. */
+  setEffects(id: number, effects: Effect[]): void {
+    this.run("UPDATE cases SET effects = ? WHERE id = ?", JSON.stringify(effects), id);
+  }
+
+  /** Note that a closed case has been carried out in Discord. */
+  markActed(id: number, at: number): void {
+    this.run("UPDATE cases SET acted_at = ? WHERE id = ? AND acted_at IS NULL", at, id);
+  }
+
+  /** Closed cases whose outcome was never carried out, oldest first, with what they decided. */
+  unacted(): { case: CaseRecord; effects: Effect[] }[] {
+    return this.all("SELECT * FROM cases WHERE status != 'open' AND acted_at IS NULL ORDER BY closed_at, id").map(
+      (r) => ({ case: toCase(r), effects: r.effects ? json<Effect[]>(r.effects) : [] }),
+    );
   }
 
   setCaseMessage(id: number, channelId: string, messageId: string): void {

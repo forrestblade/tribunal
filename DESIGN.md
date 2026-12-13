@@ -38,7 +38,7 @@ Most protection against abuse is in the first two stages, before anyone votes.
 
 - Every check-and-write is one SQLite transaction with `BEGIN IMMEDIATE`, so two clicks at the same instant can't both close a case, and two filings can't both pass the "one open case" check.
 - `closeCase` and `finishScheduled` and `takePending` are compare-and-set; the Discord side acts only after one of them says it won.
-- Scheduled unbans and owed timeouts live in the database and survive restarts. On startup the bot re-posts any card it crashed before posting.
+- Scheduled unbans and owed timeouts live in the database and survive restarts. On startup the bot re-posts any card it crashed before posting, and carries out any case that closed but never reached Discord (that can repeat a DM; bans and timeouts are safe to repeat). A scheduled unban Discord refuses is tried again an hour later.
 - The engine never touches Discord. It returns effects; `actions.ts` applies them. That's what makes it testable, and what makes the trial run a one-line switch.
 
 ## Places to go next
