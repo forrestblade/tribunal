@@ -4,7 +4,8 @@
 #   sudo deploy/install.sh            # from a checkout of this repo
 #
 # First run: installs Node 22, creates the tribunal user, /opt/tribunal and /etc/tribunal/env,
-# then stops so you can fill in the token and config. Later runs: pull, build, restart.
+# then stops so you can fill in the token and config. Later runs: copy this checkout, build,
+# restart. It does not pull; run `git pull` in the checkout first.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,12 +17,31 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
-if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
+# The same minimum as "engines" in package.json: node:sqlite's backup() arrived in 22.16.
+NODE_MIN=22.16
+node_ok() {
+  command -v node >/dev/null 2>&1 &&
+    node -e 'const [a, b] = process.versions.node.split(".").map(Number);
+      const [x, y] = process.argv[1].split(".").map(Number);
+      process.exit(a > x || (a === x && b >= y) ? 0 : 1)' "$NODE_MIN"
+}
+
+if ! command -v rsync >/dev/null 2>&1; then
+  echo "installing rsync"
+  apt-get update -qq
+  apt-get install -y -qq rsync >/dev/null
+fi
+
+if ! node_ok; then
   echo "installing Node 22"
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl gnupg >/dev/null
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null
   apt-get install -y -qq nodejs >/dev/null
+fi
+if ! node_ok; then
+  echo "need Node $NODE_MIN or newer, have $(node --version 2>/dev/null || echo none)" >&2
+  exit 1
 fi
 echo "node $(node --version)"
 
