@@ -15,6 +15,7 @@ import { Engine } from "../src/engine/engine.js";
 import { Store } from "../src/store.js";
 
 export const DAY = 86_400_000;
+export const BOT_ID = "900";
 export const START = Date.UTC(2026, 2, 1, 12);
 /** The fake clock. Tests move it with `time.now += ...`. */
 export const time = { now: START };
@@ -56,7 +57,11 @@ export function world() {
     },
     channels: { fetch: vi.fn() },
     voiceStates: { cache: new Collection() },
-    client: { users: { fetch: vi.fn(async () => ({ send: vi.fn(async () => calls.push("dm")) })) } },
+    client: {
+      users: {
+        fetch: vi.fn(async (id: string) => ({ id, username: `user-${id}`, send: vi.fn(async () => calls.push("dm")) })),
+      },
+    },
   };
   const addMember = (id: string, over: Partial<FakeMember> = {}) => {
     const m: FakeMember = {
@@ -155,12 +160,68 @@ export function world() {
       commandName,
       user: { id: user },
       options: {
-        getUser: (n: string) => ({ id: opts[n] }),
+        getUser: (n: string) =>
+          opts[n] === undefined ? null : { id: opts[n] as string, username: `user-${opts[n] as string}` },
         getString: (n: string) => (opts[n] as string) ?? null,
         getBoolean: (n: string) => (opts[n] as boolean) ?? null,
       },
     });
   const button = (customId: string, user: string) => emit({ isButton: () => true, customId, user: { id: user } });
 
-  return { bot, store, engine, addMember, members, calls, posted, logs, emit, slash, button, tick: () => bot.tick() };
+  /** The bot's own user, as discord.js sets it on login. */
+  (bot.client as unknown as { user: unknown }).user = { id: BOT_ID, bot: true, tag: "tribunal#0000" };
+
+  /** A message in a text channel, delivered through the client like discord.js would. */
+  const message = async (
+    authorId: string,
+    content: string,
+    opts: { mentions?: string[]; repliedTo?: { userId: string; messageId: string } } = {},
+  ) => {
+    const mentioned = opts.mentions ?? [];
+    const users = new Collection(
+      mentioned.map((id) => [id, { id, bot: id === BOT_ID, displayName: members.get(id)?.displayName ?? id }]),
+    );
+    const replies: { content: string; components?: unknown[]; id: string }[] = [];
+    const m = {
+      id: `msg${Math.random().toString(36).slice(2, 8)}`,
+      partial: false,
+      inGuild: () => true,
+      guildId: "100",
+      channelId: "500",
+      author: { id: authorId, bot: false },
+      content,
+      reference: opts.repliedTo ? { channelId: "500", messageId: opts.repliedTo.messageId } : null,
+      mentions: {
+        users,
+        repliedUser: opts.repliedTo ? { id: opts.repliedTo.userId, bot: false } : null,
+        has: (u: { id: string }) => mentioned.includes(u.id),
+      },
+      delete: vi.fn(async () => undefined),
+      reply: vi.fn(async (payload: { content: string; components?: unknown[] }) => {
+        const r = { ...payload, id: `reply${replies.length + 1}` };
+        replies.push(r);
+        return r;
+      }),
+    };
+    bot.client.emit(Events.MessageCreate, m as never);
+    for (let n = 0; n < 4; n++) await new Promise((r) => setTimeout(r, 0));
+    return { m, replies };
+  };
+
+  return {
+    bot,
+    guild,
+    store,
+    engine,
+    addMember,
+    members,
+    calls,
+    posted,
+    logs,
+    emit,
+    slash,
+    button,
+    message,
+    tick: () => bot.tick(),
+  };
 }
