@@ -33,6 +33,8 @@ export class Court {
   private readonly actions: Actions;
   private readonly policy: Policy;
   private readonly now: () => number;
+  /** Cases being carried out right now, so the startup catch-up cannot carry one out a second time. */
+  private readonly settling = new Set<number>();
 
   constructor(o: CourtOptions) {
     this.guild = o.guild;
@@ -72,6 +74,16 @@ export class Court {
 
   /** Apply what a settled case decided, replace its card with the result, and log it. */
   async settle(s: Settled): Promise<void> {
+    if (this.settling.has(s.case.id)) return;
+    this.settling.add(s.case.id);
+    try {
+      await this.carryOut(s);
+    } finally {
+      this.settling.delete(s.case.id);
+    }
+  }
+
+  private async carryOut(s: Settled): Promise<void> {
     const notes = await this.actions.applyAll(s.effects, s.case);
     // Marked before the card and the log: re-applying a punishment is worse than a stale card.
     this.store.markActed(s.case.id, this.now());

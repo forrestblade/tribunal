@@ -129,7 +129,7 @@ describe("a vote that decides a case", () => {
     expect(v1.followUp).not.toHaveBeenCalled();
   });
 
-  it.skip("carries a case out once when startup's catch-up runs while a vote is still settling it", async () => {
+  it("carries a case out once when startup's catch-up runs while a vote is still settling it", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
     await vote(w, id, voters.slice(0, 6));
