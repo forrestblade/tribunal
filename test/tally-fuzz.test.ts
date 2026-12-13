@@ -4,7 +4,7 @@
 // a changed vote is the retraction here.
 
 import { describe, expect, it } from "vitest";
-import { Engine } from "../src/engine/engine.js";
+import { Engine, type MemberInfo } from "../src/engine/engine.js";
 import { meets, type Count, type Requirement } from "../src/engine/tally.js";
 import { DEFAULT_POLICY, type Share } from "../src/policy.js";
 import { Store } from "../src/store.js";
@@ -12,6 +12,7 @@ import type { CaseRecord, NewCase, VoteValue } from "../src/types.js";
 import { forSeeds, type Rand } from "./random.js";
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 const T0 = Date.UTC(2026, 2, 1, 12);
 /** Thousands of SQLite writes per test: room for slow CI machines. */
 const SLOW = 60_000;
@@ -228,4 +229,36 @@ describe("voting through the engine", () => {
     },
     SLOW,
   );
+});
+describe("a member listed twice", () => {
+  const member = (id: string): MemberInfo => ({
+    id,
+    name: id,
+    isBot: false,
+    immune: false,
+    joinedAt: T0 - 100 * DAY,
+    timedOutUntil: null,
+    voiceChannelId: null,
+  });
+
+  it("is one voter on the frozen list, so the count of who is left stays right", () => {
+    const now = T0;
+    const store = new Store(":memory:");
+    const engine = new Engine(store, DEFAULT_POLICY, false, () => now);
+    const members = ["P", "T", "A", "B", "C", "D"].map(member);
+    const filed = engine.fileSanction({
+      proposer: members[0]!,
+      target: members[1]!,
+      stepId: "warn",
+      rule: null,
+      reason: "rude",
+      voice: false,
+      evidence: null,
+      members: [...members, member("A"), member("A")],
+    });
+    if (!filed.ok) throw new Error(filed.reason);
+    expect(filed.value.electorate).toEqual(["A", "B", "C", "D"]);
+    engine.vote(filed.value.id, "A", "yes");
+    expect(engine.tally(store.getCase(filed.value.id)!).remaining).toBe(3);
+  });
 });

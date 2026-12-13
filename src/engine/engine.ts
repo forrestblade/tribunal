@@ -199,10 +199,12 @@ export class Engine {
   private electorate(members: MemberInfo[], proposerId: string, accused: string[]): string[] {
     const recent = this.store.casesSince(this.now() - this.policy.involvementDays * DAY);
     const excluded = new Set([proposerId, ...accused]);
-    return members
+    const ids = members
       .filter((m) => this.isMember(m) && !this.isTimedOut(m) && !excluded.has(m.id))
       .filter((m) => !accused.some((a) => this.involved(m.id, a, recent)))
       .map((m) => m.id);
+    // One entry per person: a repeat would count as a voter who never votes, and as one more who could.
+    return [...new Set(ids)];
   }
 
   // Filing guards -----------------------------------------------------------
