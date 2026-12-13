@@ -331,6 +331,19 @@ describe("guardrails as a member sees them", () => {
     expect(w.posted[0]!.edits).toHaveLength(2);
   });
 
+  it("counts no vote from the accused, the filer, a bot or a newcomer, and one vote per person", async () => {
+    w.addMember("B", { user: { id: "B", bot: true, username: "B" } });
+    w.addMember("N", { joinedTimestamp: time.now - DAY });
+    await w.slash("case", "P", { who: "T", punishment: "warn", reason: "rude" });
+    for (const who of ["T", "P", "B", "N"]) {
+      const r = await w.button("vote:1:yes", who);
+      expect(replyText(r.reply)).toMatch(/can't vote|don't get a vote|not on this case's voter list/);
+    }
+    await w.button("vote:1:yes", "V1");
+    await w.button("vote:1:yes", "V1");
+    expect(w.engine.tally(w.store.getCase(1)!)).toMatchObject({ yes: 1, no: 0 });
+  });
+
   it("lets a voter change their vote until the case closes", async () => {
     await w.slash("case", "P", { who: "T", punishment: "warn", reason: "rude" });
     await w.button("vote:1:yes", "V1");
