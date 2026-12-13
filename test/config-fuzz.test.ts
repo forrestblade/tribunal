@@ -1,9 +1,13 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ConfigError, parseConfig, type Config } from "../src/config.js";
+import { ConfigError, loadConfig, parseConfig, type Config } from "../src/config.js";
 import { buildCommands } from "../src/discord/commands.js";
 import { fileForm } from "../src/discord/forms.js";
 import { helpText } from "../src/discord/render.js";
 import { DEFAULT_POLICY, type Step } from "../src/policy.js";
+import { forSeeds, type Rand } from "./random.js";
 
 const base = { applicationId: "1", guildId: "2", courtChannelId: "3", logChannelId: "4" };
 const ENV = { DISCORD_TOKEN: "t" };
@@ -96,5 +100,172 @@ describe("configs that used to load and then break the bot", () => {
     rejects({ ...base, policy: { noContact: { days: 1e300 } } }, /policy\.noContact\.days: /);
     const tenYears = { ...ban, punishment: { type: "ban", days: 3650 } };
     expect(outcome({ ...base, policy: { memberSteps: [cooloff, warn, tenYears] } })).toEqual({ ok: true });
+  });
+});
+
+// Random configs ------------------------------------------------------------
+
+const ODD_VALUES: unknown[] = [
+  null,
+  "",
+  "   ",
+  "x",
+  "123",
+  "0",
+  0,
+  -1,
+  1.5,
+  1e300,
+  -1e300,
+  Number.MAX_SAFE_INTEGER + 2,
+  true,
+  false,
+  [],
+  [1, "a"],
+  {},
+  { type: "ban" },
+  "majority",
+  "x".repeat(101),
+];
+
+const KEY_NAMES = [
+  "shadw",
+  "memberMinDay",
+  "rule",
+  "polcy",
+  "type",
+  "days",
+  "level",
+  "",
+  " ",
+  "__proto__",
+  "constructor",
+];
+
+type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+
+/** Every path to a value inside `v`, objects and arrays included. */
+function paths(v: unknown, at: (string | number)[] = []): (string | number)[][] {
+  const out = [at];
+  if (Array.isArray(v)) v.forEach((x, i) => out.push(...paths(x, [...at, i])));
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) out.push(...paths(x, [...at, k]));
+  return out;
+}
+
+function getAt(v: unknown, path: (string | number)[]): unknown {
+  return path.reduce<unknown>((o, k) => (o as Record<string | number, unknown>)[k], v);
+}
+
+function randomStep(r: Rand, i: number): Step {
+  const s = structuredClone(r.pick([...DEFAULT_POLICY.memberSteps, ...DEFAULT_POLICY.newcomerSteps]));
+  if (r.chance(0.7)) s.id = r.chance(0.2) ? s.id : `s-${r.int(0, 40)}`;
+  if (r.chance(0.5)) s.level = r.chance(0.2) ? null : i + 1;
+  return s;
+}
+
+/** A config near the valid ones, then bent: values swapped for odd ones, keys added and removed, lists grown. */
+function randomConfig(r: Rand): unknown {
+  const c: Record<string, Json> = structuredClone(base);
+  if (r.chance(0.3)) c.shadow = r.chance(0.5);
+  if (r.chance(0.5))
+    c.rules = Array.from({ length: r.int(0, 30) }, () =>
+      r.pick(["No spam", "Be kind", "", " ", `rule ${r.int(0, 50)}`]),
+    );
+  const policy: Record<string, Json> = {};
+  if (r.chance(0.5))
+    policy.memberSteps = Array.from({ length: r.int(0, 30) }, (_, i) => randomStep(r, i)) as unknown as Json;
+  if (r.chance(0.3))
+    policy.newcomerSteps = Array.from({ length: r.int(0, 6) }, (_, i) => randomStep(r, i)) as unknown as Json;
+  if (r.chance(0.3)) policy.breaker = { maxCasesPerHour: r.int(-2, 10) };
+  if (r.chance(0.3)) policy.noContact = { days: r.pick([1, 7, 3650, 3651, 0.5]) };
+  if (r.chance(0.3)) policy.memberMinDays = r.int(0, 30);
+  if (Object.keys(policy).length) c.policy = policy;
+
+  for (let n = r.int(0, 3); n > 0; n--) {
+    const all = paths(c).filter((p) => p.length > 0);
+    const path = r.pick(all);
+    const parent = getAt(c, path.slice(0, -1)) as Record<string | number, unknown>;
+    const key = path[path.length - 1]!;
+    switch (r.int(0, 3)) {
+      case 0:
+        parent[key] = structuredClone(r.pick(ODD_VALUES));
+        break;
+      case 1:
+        if (Array.isArray(parent)) parent.splice(Number(key), 1);
+        else delete parent[key];
+        break;
+      default: {
+        const target = getAt(c, path);
+        const obj = target && typeof target === "object" && !Array.isArray(target) ? target : parent;
+        if (!Array.isArray(obj))
+          (obj as Record<string, unknown>)[r.pick(KEY_NAMES)] = structuredClone(r.pick(ODD_VALUES));
+      }
+    }
+  }
+  return r.chance(0.02) ? r.pick(ODD_VALUES) : c;
+}
+
+describe("random configs", () => {
+  it("load into a working bot or fail with a ConfigError that says where, never anything else", () => {
+    let loaded = 0;
+    let refused = 0;
+    forSeeds(3000, (r) => {
+      const raw = randomConfig(r);
+      // JSON round trip: the bot only ever sees what JSON.parse makes.
+      const r1 = outcome(JSON.parse(JSON.stringify(raw)));
+      if (r1.ok) {
+        loaded++;
+        return;
+      }
+      refused++;
+      const [head, ...lines] = r1.message.split("\n");
+      expect(head).toMatch(/^(invalid config:|invalid policy:|policy needs a step with id "cooloff")/);
+      if (head!.startsWith("invalid")) {
+        expect(lines.length).toBeGreaterThan(0);
+        for (const line of lines) expect(line).toMatch(/^ {2}[^:]+: \S/);
+      }
+      expect(r1.message).not.toMatch(/\bat \S+:\d+:\d+/); // no stack trace
+    });
+    // Both sides of the property got exercised.
+    expect(loaded).toBeGreaterThan(100);
+    expect(refused).toBeGreaterThan(100);
+  });
+
+  it("a config that fails stays failing for the same reason after a JSON round trip", () => {
+    forSeeds(300, (r) => {
+      const raw = JSON.parse(JSON.stringify(randomConfig(r)));
+      expect(outcome(raw)).toEqual(outcome(JSON.parse(JSON.stringify(raw))));
+    });
+  });
+});
+
+describe("random config files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tribunal-fuzz-"));
+  it("turn any bytes into a config or a ConfigError naming the file", () => {
+    forSeeds(500, (r, seed) => {
+      const valid = JSON.stringify(randomConfig(r));
+      let text: string;
+      switch (r.int(0, 2)) {
+        case 0: {
+          const cut = r.int(0, valid.length);
+          text = valid.slice(0, cut) + valid.slice(cut + r.int(1, 5));
+          break;
+        }
+        case 1:
+          text = Array.from({ length: r.int(0, 60) }, () => String.fromCharCode(r.int(0, 0x2fff))).join("");
+          break;
+        default:
+          text = valid;
+      }
+      const path = join(dir, `c${seed}.json`);
+      writeFileSync(path, text);
+      try {
+        useConfig(loadConfig(path));
+      } catch (e) {
+        if (!(e instanceof ConfigError)) throw e;
+        // The token can come from the environment, so that message names both places instead of the file.
+        if (!e.message.startsWith("set DISCORD_TOKEN")) expect(e.message).toContain(path);
+      }
+    });
   });
 });
