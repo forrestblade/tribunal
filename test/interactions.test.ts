@@ -322,6 +322,15 @@ describe("guardrails as a member sees them", () => {
     expect(replyText(back.editReply)).toContain("You can post a statement on that case instead.");
   });
 
+  it("edits the card only when turnout changes, so clicking back and forth cannot flood Discord", async () => {
+    await w.slash("case", "P", { who: "T", punishment: "warn", reason: "rude" });
+    for (const value of ["yes", "no", "yes", "yes", "no"]) await w.button(`vote:1:${value}`, "V1");
+    expect(w.posted[0]!.edits).toHaveLength(1);
+    expect(w.engine.tally(w.store.getCase(1)!)).toMatchObject({ yes: 0, no: 1 });
+    await w.button("vote:1:yes", "V2");
+    expect(w.posted[0]!.edits).toHaveLength(2);
+  });
+
   it("lets a voter change their vote until the case closes", async () => {
     await w.slash("case", "P", { who: "T", punishment: "warn", reason: "rude" });
     await w.button("vote:1:yes", "V1");

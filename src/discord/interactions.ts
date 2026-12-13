@@ -257,7 +257,9 @@ export class Interactions {
         : `Recorded **${value}**. ${turnout} of ${c.electorate.length} have voted. You can change it until the case closes.`;
     await i.reply({ content, ...EPHEMERAL });
     if (settled) await this.court.settle(settled);
-    else await this.court.refresh(c.id);
+    // The open card shows only turnout, which a changed or repeated vote leaves as it was;
+    // skipping the edit keeps one person clicking back and forth from flooding Discord.
+    else if (previous === null) await this.court.refresh(c.id);
   }
 
   // Filing ------------------------------------------------------------------
