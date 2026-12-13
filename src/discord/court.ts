@@ -127,17 +127,27 @@ export class Court {
       await this.settle(s).catch((e) => logger.error(`could not settle case #${s.case.id}`, e));
     }
     for (const job of this.store.dueScheduled(this.now())) {
-      if (!this.store.finishScheduled(job.id, this.now())) continue;
       const c = this.engine.banToLift(job.userId, job.caseId);
-      if (!c) continue;
+      if (!c) {
+        this.store.finishScheduled(job.id, this.now());
+        continue;
+      }
       // Discord first: if it refuses, the ban stays on record and the unban is tried again later.
+      // The job stays open until Discord has answered, so a crash in between leaves it due at the
+      // next start. Only the clock runs these jobs, one tick at a time, so nothing else takes it meanwhile.
       const { lifted, notes } = await this.actions.liftBan(job.userId, c);
       if (lifted) {
-        this.engine.liftDueBan(job.userId, job.caseId);
+        this.store.tx(() => {
+          this.engine.liftDueBan(job.userId, job.caseId);
+          this.store.finishScheduled(job.id, this.now());
+        });
         await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes));
       } else {
         const retryAt = this.now() + UNBAN_RETRY_MS;
-        this.store.schedule("unban", job.userId, job.caseId, retryAt);
+        this.store.tx(() => {
+          this.store.finishScheduled(job.id, this.now());
+          this.store.schedule("unban", job.userId, job.caseId, retryAt);
+        });
         await this.log(unbanRetryLogLine(job.caseId, job.userId, retryAt, notes));
       }
     }

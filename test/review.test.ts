@@ -224,7 +224,7 @@ describe("appeal autocomplete", () => {
 });
 
 describe("unbans", () => {
-  it.skip("still lifts a due ban after the bot died in the middle of asking Discord to", async () => {
+  it("still lifts a due ban after the bot died in the middle of asking Discord to", async () => {
     const before = server();
     await banFor30Days(before);
     const bannedAt = time.now;
