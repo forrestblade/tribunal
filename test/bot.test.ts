@@ -15,6 +15,10 @@ beforeEach(() => {
 type Embedded = { embeds: { toJSON: () => { title: string; fields: { name: string; value: string }[] } }[] };
 
 describe("Bot", () => {
+  it("can ping people but never @everyone, @here or a role", () => {
+    expect(w.bot.client.options.allowedMentions).toEqual({ parse: ["users"] });
+  });
+
   it("files a case from /case, takes votes, settles and acts", async () => {
     const filed = await w.slash("case", "P", { who: "T", punishment: "warn", reason: "rude", rule: "Be decent" });
     expect(filed.deferReply).toHaveBeenCalled();

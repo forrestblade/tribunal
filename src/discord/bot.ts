@@ -59,6 +59,9 @@ export class Bot {
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.GuildModeration,
       ],
+      // Whatever text ends up in a message, the bot pings people only: never @everyone,
+      // @here or a role. Calls that pass their own allowedMentions narrow this further.
+      allowedMentions: { parse: ["users"] },
     });
     this.client.once(Events.ClientReady, () => void this.onReady().catch((e) => this.fatal("could not start", e)));
     this.client.on(Events.InteractionCreate, (i) => void this.live?.interactions.handle(i));
