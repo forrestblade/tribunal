@@ -178,16 +178,23 @@ export class Interactions {
   private async onAutocomplete(i: AutocompleteInteraction): Promise<void> {
     if (i.commandName !== COMMANDS.appeal) return i.respond([]);
     const typed = i.options.getFocused().toLowerCase();
-    const choices: { name: string; value: string }[] = [];
-    for (const ban of this.engine.appealable().slice(0, AUTOCOMPLETE_MAX)) {
-      const name = await this.guild.client.users
-        .fetch(ban.userId)
-        .then((u) => u.username)
-        .catch(() => ban.userId);
-      const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
-      const label = `${name} (case #${ban.caseId}, ${until})`;
-      if (!typed || label.toLowerCase().includes(typed)) choices.push({ name: label.slice(0, 100), value: ban.userId });
-    }
+    // Names are looked up together, not one after another, because Discord waits only 3 s for the
+    // answer; discord.js keeps each user it fetched, so the next keystroke is answered from memory.
+    // Matching comes before the cut to 25, so anyone banned can be found by typing their name.
+    const labelled = await Promise.all(
+      this.engine.appealable().map(async (ban) => {
+        const name = await this.guild.client.users
+          .fetch(ban.userId)
+          .then((u) => u.username)
+          .catch(() => ban.userId);
+        const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
+        return { name: `${name} (case #${ban.caseId}, ${until})`, value: ban.userId };
+      }),
+    );
+    const choices = labelled
+      .filter((c) => !typed || c.name.toLowerCase().includes(typed))
+      .slice(0, AUTOCOMPLETE_MAX)
+      .map((c) => ({ name: c.name.slice(0, 100), value: c.value }));
     await i.respond(choices);
   }
 

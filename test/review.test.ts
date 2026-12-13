@@ -204,7 +204,7 @@ describe("filing", () => {
 });
 
 describe("appeal autocomplete", () => {
-  it.skip("finds a banned person by name even when more than 25 people are banned", async () => {
+  it("finds a banned person by name even when more than 25 people are banned", async () => {
     const w = server();
     for (let n = 0; n < 30; n++) {
       w.store.addBan({ userId: `${5000 + n}`, caseId: n + 1, imposedAt: START + n * MIN, until: null, shadow: false });
