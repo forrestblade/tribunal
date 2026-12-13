@@ -32,10 +32,10 @@ rsync -a --delete --exclude node_modules --exclude dist --exclude data --exclude
 mkdir -p "$APP_DIR/data/backups"
 
 cd "$APP_DIR"
-npm ci --omit=dev --no-audit --no-fund >/dev/null
-npm install --no-save --no-audit --no-fund typescript >/dev/null
+# Build with the dev dependencies (TypeScript needs @types/node), then drop them.
+npm ci --no-audit --no-fund >/dev/null
 npx tsc -p tsconfig.build.json
-rm -rf node_modules/typescript
+npm prune --omit=dev --no-audit --no-fund >/dev/null
 chown -R tribunal:tribunal "$APP_DIR"
 
 install -m 644 deploy/tribunal.service deploy/tribunal-backup.service deploy/tribunal-backup.timer /etc/systemd/system/
@@ -62,11 +62,12 @@ if [ "$first_run" -eq 1 ]; then
   cat <<EOF
 
 First install done. Now:
-  1. Put the bot token in $ENV_FILE
-  2. Fill in $APP_DIR/config.json (application id, server id, channel ids, rules)
-  3. cd $APP_DIR && sudo -u tribunal env \$(grep -v '^#' $ENV_FILE | xargs) node dist/register.js
-  4. sudo systemctl enable --now tribunal tribunal-backup.timer
-  5. sudo journalctl -u tribunal -f
+  1. Put the bot token in $ENV_FILE:  sudo nano $ENV_FILE
+  2. Fill in the ids and rules:       sudo -u tribunal nano $APP_DIR/config.json
+  3. Print the invite link, open it:  cd $APP_DIR && sudo -u tribunal node dist/invite.js
+  4. Register the slash commands:     cd $APP_DIR && sudo -u tribunal env "\$(sudo grep '^DISCORD_TOKEN=' $ENV_FILE)" node --disable-warning=ExperimentalWarning dist/register.js
+  5. Start it:                        sudo systemctl enable --now tribunal tribunal-backup.timer
+  6. Watch it:                        sudo journalctl -u tribunal -f
 EOF
 else
   systemctl restart tribunal
