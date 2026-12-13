@@ -17,9 +17,17 @@ export function toMemberInfo(m: GuildMember): MemberInfo {
   };
 }
 
-/** Everyone in the server right now. Also notes join dates so rejoining does not reset membership. */
+/**
+ * Everyone in the server right now. Also notes join dates so rejoining does not reset membership.
+ * Discord answers a request for the whole list once per server every 30 seconds; when it refuses
+ * (or times out), the cache serves, which the GuildMembers intent keeps current after the first
+ * full fetch at startup. With nothing cached yet there is nothing to fall back on.
+ */
 export async function fetchMembers(guild: Guild, store: Store): Promise<MemberInfo[]> {
-  const members = await guild.members.fetch();
+  const members = await guild.members.fetch().catch((e: unknown) => {
+    if (guild.members.cache.size === 0) throw e;
+    return guild.members.cache;
+  });
   const infos: MemberInfo[] = [];
   store.tx(() => {
     for (const m of members.values()) {

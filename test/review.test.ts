@@ -191,7 +191,7 @@ describe("filing", () => {
     expect(w.discord.posted).toHaveLength(1);
   });
 
-  it.skip("files from the member cache when Discord rate-limits the full member list", async () => {
+  it("files from the member cache when Discord rate-limits the full member list", async () => {
     const w = server();
     await fileCase(w, "warn");
     // Discord allows one full member request per guild every 30 seconds.
