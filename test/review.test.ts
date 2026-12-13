@@ -95,7 +95,7 @@ async function banFor30Days(w: World): Promise<number> {
 }
 
 describe("a vote that decides a case", () => {
-  it.skip("still carries the case out when Discord refuses the voter's reply", async () => {
+  it("still carries the case out when Discord refuses the voter's reply", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
     await vote(w, id, voters.slice(0, 6));

@@ -255,11 +255,16 @@ export class Interactions {
       previous && previous !== value
         ? `Changed your vote to **${value}**.`
         : `Recorded **${value}**. ${turnout} of ${c.electorate.length} have voted. You can change it until the case closes.`;
-    await i.reply({ content, ...EPHEMERAL });
-    if (settled) await this.court.settle(settled);
-    // The open card shows only turnout, which a changed or repeated vote leaves as it was;
-    // skipping the edit keeps one person clicking back and forth from flooding Discord.
-    else if (previous === null) await this.court.refresh(c.id);
+    try {
+      await i.reply({ content, ...EPHEMERAL });
+    } finally {
+      // The vote is saved whether or not the reply reached them (Discord drops interactions
+      // it gets no answer to within 3 s), so a case it decided is carried out either way.
+      if (settled) await this.court.settle(settled);
+      // The open card shows only turnout, which a changed or repeated vote leaves as it was;
+      // skipping the edit keeps one person clicking back and forth from flooding Discord.
+      else if (previous === null) await this.court.refresh(c.id);
+    }
   }
 
   // Filing ------------------------------------------------------------------
