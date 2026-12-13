@@ -268,7 +268,7 @@ Every example in this README is loaded by the tests (`test/readme.test.ts`).
 ```sh
 npm ci
 npm run check       # typecheck, lint (eslint + prettier), tests
-npm test            # 176 tests: rules engine, store, rendering, Discord actions, no-contact guard, config, the deploy script, the README itself, and the bot through fake Discord objects
+npm test            # 190 tests: rules engine, store, rendering, Discord actions, no-contact guard, config, the deploy script, the README itself, the bot through fake Discord objects, and seeded random configs and votes
 npm run build
 ```
 
