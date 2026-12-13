@@ -1,6 +1,7 @@
 // Routes slash commands, context menus, buttons, modals and autocomplete to the engine.
 import {
   MessageFlags,
+  PermissionFlagsBits,
   type AutocompleteInteraction,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
@@ -195,7 +196,7 @@ export class Interactions {
   private async onMessageMenu(i: MessageContextMenuCommandInteraction): Promise<void> {
     const m = i.targetMessage;
     if (m.author.bot) return tell(i, "That's a bot's message.");
-    await this.openFileForm(i, m.author.id, this.drafts.keepEvidence(evidenceFrom(m)), "");
+    await this.openFileForm(i, m.author.id, this.drafts.keepEvidence(evidenceFrom(m), i.user.id), "");
   }
 
   private async onButton(i: ButtonInteraction): Promise<void> {
@@ -287,7 +288,7 @@ export class Interactions {
     await this.file(i, async (members, proposer) => {
       const target = members.find((m) => m.id === targetId);
       if (!target) return { ok: false, reason: "They're not in the server." };
-      const evidence = request.evidence ? await this.resolveEvidence(request.evidence) : null;
+      const evidence = request.evidence ? await this.resolveEvidence(request.evidence, proposer.id) : null;
       return this.engine.fileSanction({ proposer, target, ...request, evidence, members });
     });
   }
@@ -313,13 +314,21 @@ export class Interactions {
     await i.editReply(r.reason);
   }
 
-  /** Evidence kept from a right-click, or fetched by id; falls back to a bare link if the message is gone. */
-  private async resolveEvidence(ref: MessageRef): Promise<Evidence> {
-    const kept = this.drafts.takeEvidence(ref);
+  /**
+   * Evidence the filer kept from a right-click, or fetched by id; falls back to a bare link if
+   * the message is gone. The message ids come back from Discord in the form's custom id, so the
+   * bot copies a message only from a channel the filer can read: the card is public, and the
+   * bot can read channels the filer cannot.
+   */
+  private async resolveEvidence(ref: MessageRef, filerId: string): Promise<Evidence> {
+    const kept = this.drafts.takeEvidence(ref, filerId);
     if (kept) return kept;
     try {
       const channel = await this.guild.channels.fetch(ref.channelId);
-      if (channel?.isTextBased()) return evidenceFrom(await channel.messages.fetch(ref.messageId));
+      const readable = channel
+        ?.permissionsFor(filerId)
+        ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);
+      if (channel?.isTextBased() && readable) return evidenceFrom(await channel.messages.fetch(ref.messageId));
     } catch {
       /* deleted, or a channel the bot cannot read */
     }

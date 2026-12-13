@@ -172,6 +172,53 @@ describe("right-click menus and the filing form", () => {
     });
   });
 
+  it("hands a right-clicked copy only to the person who right-clicked", async () => {
+    const targetMessage = {
+      id: "9001",
+      channelId: "500",
+      url: "https://discord.com/channels/100/500/9001",
+      author: { id: "T", bot: false },
+      content: "the words they said",
+      attachments: new Collection(),
+    };
+    await w.emit({
+      isMessageContextMenuCommand: () => true,
+      targetMessage,
+      user: { id: "P" },
+      showModal: vi.fn(async () => undefined),
+    });
+    await fileSubmit("file:T:500:9001", "V1", { punishment: "warn", reason: "rude" });
+    expect(w.store.getCase(1)!.evidence).toMatchObject({ content: null, authorId: null });
+  });
+
+  it("copies a message by id only from a channel the filer can read", async () => {
+    const fetchChannel = w.guild.channels.fetch.getMockImplementation()!;
+    const canRead = new Set(["P"]);
+    const secret = {
+      id: "600",
+      isTextBased: () => true,
+      permissionsFor: (userId: string) => ({ has: () => canRead.has(userId) }),
+      messages: {
+        fetch: vi.fn(async (id: string) => ({
+          id,
+          channelId: "600",
+          url: `https://discord.com/channels/100/600/${id}`,
+          author: { id: "T", bot: false },
+          content: "said in a private channel",
+          attachments: new Collection(),
+        })),
+      },
+    };
+    w.guild.channels.fetch.mockImplementation(async (id: string) => (id === "600" ? secret : fetchChannel(id)));
+
+    await fileSubmit("file:T:600:7001", "V1", { punishment: "warn", reason: "rude" });
+    expect(w.store.getCase(1)!.evidence).toMatchObject({ content: null, authorId: null });
+    expect(secret.messages.fetch).not.toHaveBeenCalled();
+
+    await fileSubmit("file:V2:600:7002", "P", { punishment: "warn", reason: "rude" });
+    expect(w.store.getCase(2)!.evidence).toMatchObject({ content: "said in a private channel", authorId: "T" });
+  });
+
   it("does not take a bot's message as evidence", async () => {
     const r = await w.emit({
       isMessageContextMenuCommand: () => true,
