@@ -168,4 +168,11 @@ describe("helpText and commands", () => {
       "kick",
     ]);
   });
+
+  it("offers every configured rule plus Other, within Discord's 25 choices", () => {
+    const rules = Array.from({ length: 24 }, (_, i) => `rule ${i}`);
+    const caseCmd = buildCommands(P, rules)[0] as { options: { name: string; choices?: { value: string }[] }[] };
+    const choices = caseCmd.options.find((o) => o.name === "rule")!.choices!.map((c) => c.value);
+    expect(choices).toEqual([...rules, "Other"]);
+  });
 });

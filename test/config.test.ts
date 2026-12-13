@@ -87,9 +87,10 @@ describe("config errors", () => {
     );
   });
 
-  it("allows at most 25 rules", () => {
-    const rules = Array.from({ length: 26 }, (_, i) => `rule ${i}`);
-    expect(() => parseConfig({ ...base, rules }, { DISCORD_TOKEN: "t" })).toThrow(/rules:/);
+  it("allows at most 24 rules, since the menus hold 25 and one is Other", () => {
+    const rules = (n: number) => Array.from({ length: n }, (_, i) => `rule ${i}`);
+    expect(parseConfig({ ...base, rules: rules(24) }, { DISCORD_TOKEN: "t" }).rules).toHaveLength(24);
+    expect(() => parseConfig({ ...base, rules: rules(25) }, { DISCORD_TOKEN: "t" })).toThrow(/rules:/);
   });
 
   it("needs a cool-off step", () => {

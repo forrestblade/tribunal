@@ -84,7 +84,8 @@ export const configSchema = z.strictObject({
   /** Short names for the server rules, shown as a menu when filing. */
   rules: z
     .array(z.string().min(1).max(100))
-    .max(25)
+    // Discord menus hold 25 entries and the last one is always "Other".
+    .max(24)
     .default(["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]),
   databasePath: z.string().default("data/tribunal.db"),
   /**
