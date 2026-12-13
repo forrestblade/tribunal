@@ -175,7 +175,7 @@ describe("a vote that decides a case", () => {
 });
 
 describe("filing", () => {
-  it.skip("posts the card later when Discord refuses it at filing, and says the case is filed", async () => {
+  it("posts the card later when Discord refuses it at filing, and says the case is filed", async () => {
     const w = server();
     const channel = await courtChannel(w);
     channel.send.mockRejectedValueOnce(apiError(50013, "Missing Permissions", 403));

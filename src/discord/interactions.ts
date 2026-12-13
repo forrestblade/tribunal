@@ -312,8 +312,16 @@ export class Interactions {
       ? await attempt(members, proposer)
       : { ok: false, reason: "I can't find you in the member list." };
     if (!result.ok) return this.refused(i, result);
-    const posted = await this.court.open(result.value);
-    await i.editReply(`Filed case #${posted.id}. ${this.court.link(posted)}`);
+    // The case is filed once the engine has saved it; a card Discord refuses is posted again by the clock.
+    const posted = await this.court.open(result.value).catch((e: unknown) => {
+      logger.error(`could not post the card for case #${result.value.id}`, e);
+      return null;
+    });
+    await i.editReply(
+      posted
+        ? `Filed case #${posted.id}. ${this.court.link(posted)}`
+        : `Filed case #${result.value.id}. Discord didn't take its card just now; it will be posted in the court channel shortly.`,
+    );
   }
 
   private async refused(i: FilingInteraction, r: Refusal): Promise<void> {

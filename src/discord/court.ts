@@ -12,6 +12,8 @@ import { caseLink, closedCard, logLine, openCard, unbanLogLine, unbanRetryLogLin
 
 /** How long to wait before asking Discord again for an unban it refused. */
 const UNBAN_RETRY_MS = 60 * 60_000;
+/** How long to wait before posting again a case card Discord refused. */
+const REPOST_MS = 60_000;
 
 export interface CourtOptions {
   guild: Guild;
@@ -33,6 +35,10 @@ export class Court {
   private readonly actions: Actions;
   private readonly policy: Policy;
   private readonly now: () => number;
+  /** Cards being posted right now, so the clock does not post a second one. */
+  private readonly posting = new Set<number>();
+  /** When to try again a card Discord refused. */
+  private readonly postAgainAt = new Map<number, number>();
   /** Cases being carried out right now, so the startup catch-up cannot carry one out a second time. */
   private readonly settling = new Set<number>();
 
@@ -47,15 +53,27 @@ export class Court {
     this.now = o.now ?? Date.now;
   }
 
-  /** Post the vote card for a new case. Returns the case with its message ids filled in. */
+  /**
+   * Post the vote card for a new case. Returns the case with its message ids filled in. If Discord
+   * refuses, it throws, and the clock posts the card again after a pause (see repostMissing).
+   */
   async open(c: CaseRecord): Promise<CaseRecord> {
     const pings = [c.targetId, c.partyBId].filter((id): id is string => id !== null);
-    const message = await this.channel.send({
-      content: pings.map(mention).join(" "),
-      ...openCard(c, this.policy, this.engine.tally(c), this.store.statements(c.id)),
-    });
-    this.store.setCaseMessage(c.id, message.channelId, message.id);
-    return this.store.getCase(c.id) ?? { ...c, channelId: message.channelId, messageId: message.id };
+    this.posting.add(c.id);
+    try {
+      const message = await this.channel.send({
+        content: pings.map(mention).join(" "),
+        ...openCard(c, this.policy, this.engine.tally(c), this.store.statements(c.id)),
+      });
+      this.store.setCaseMessage(c.id, message.channelId, message.id);
+      this.postAgainAt.delete(c.id);
+      return this.store.getCase(c.id) ?? { ...c, channelId: message.channelId, messageId: message.id };
+    } catch (e) {
+      this.postAgainAt.set(c.id, this.now() + REPOST_MS);
+      throw e;
+    } finally {
+      this.posting.delete(c.id);
+    }
   }
 
   /**
@@ -102,8 +120,9 @@ export class Court {
     await this.log(logLine(s.case, this.policy, tally, s.effects, logNotes));
   }
 
-  /** Close cases past their deadline and lift bans that have run their course. */
+  /** Post cards Discord refused earlier, close cases past their deadline, lift bans that have run their course. */
   async runDue(): Promise<void> {
+    await this.repostMissing();
     for (const s of this.engine.closeDue()) {
       await this.settle(s).catch((e) => logger.error(`could not settle case #${s.case.id}`, e));
     }
@@ -132,12 +151,13 @@ export class Court {
   }
 
   /**
-   * Re-post cards for cases that were filed but never posted (a crash in between). A card
-   * Discord refuses is logged and skipped, so one bad case cannot keep the bot from starting.
+   * Post cards for open cases that have none: a crash between filing and posting, or a card
+   * Discord refused. A refused card is logged and tried again a minute later, so one bad case
+   * cannot keep the bot from starting or flood the log.
    */
   async repostMissing(): Promise<void> {
     for (const c of this.store.openCases()) {
-      if (c.messageId) continue;
+      if (c.messageId || this.posting.has(c.id) || this.now() < (this.postAgainAt.get(c.id) ?? 0)) continue;
       await this.open(c).catch((e) => logger.error(`could not post the card for case #${c.id}`, e));
     }
   }
