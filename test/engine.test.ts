@@ -435,6 +435,48 @@ describe("housekeeping", () => {
     expect(store.activeBan("T", true)).not.toBeNull();
   });
 
+  /**
+   * A trial-run ban on T with its scheduled unban. The case is filed about someone else, because
+   * T may already have an open live case; only the case's mode matters here.
+   */
+  const trialBanT = () => {
+    const trial = new Engine(store, DEFAULT_POLICY, true, () => now);
+    const c = expectOk(
+      trial.fileSanction({
+        proposer: by("V6"),
+        target: by("V7"),
+        stepId: "warn",
+        rule: null,
+        reason: "x",
+        voice: false,
+        evidence: null,
+        members,
+      }),
+    );
+    store.addBan({ userId: "T", caseId: c.id, imposedAt: now, until: now + 30 * DAY, shadow: true });
+    store.schedule("unban", "T", c.id, now + 30 * DAY);
+    return { trial, c };
+  };
+
+  it("keeps a trial-run ban's scheduled unban when a live ban is lifted by hand", () => {
+    const { c } = trialBanT();
+    banT();
+    engine.banLiftedElsewhere("T");
+    expect(store.dueScheduled(now + 100 * DAY).map((s) => s.caseId)).toEqual([c.id]);
+  });
+
+  it("keeps a live ban's scheduled unban when a trial-run appeal passes", () => {
+    const live = banT();
+    const { trial } = trialBanT();
+    now += 15 * DAY;
+    const a = expectOk(trial.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
+    ["V1", "V2", "V3", "V4", "V5"].forEach((v) => expectOk(trial.vote(a.id, v, "yes")));
+    now = a.closesAt;
+    trial.closeDue();
+    expect(store.activeBan("T", true)).toBeNull();
+    expect(store.dueScheduled(now + 100 * DAY).map((s) => s.caseId)).toEqual([live.id]);
+  });
+
   it("lists banned members for appeals", () => {
     const c = banT();
     expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY }]);

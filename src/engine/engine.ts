@@ -569,7 +569,7 @@ export class Engine {
       }
       case "appeal": {
         this.store.liftBan(c.targetId, c.shadow, now);
-        this.store.cancelScheduled("unban", c.targetId, now);
+        this.store.cancelScheduled("unban", c.targetId, c.shadow, now);
         if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
         return [{ type: "unban", userId: c.targetId }];
       }
@@ -653,7 +653,7 @@ export class Engine {
       const ban = this.store.activeBan(userId, false);
       if (!ban) return;
       this.store.liftBan(userId, false, this.now());
-      this.store.cancelScheduled("unban", userId, this.now());
+      this.store.cancelScheduled("unban", userId, false, this.now());
       this.store.endStrike(ban.caseId, this.now());
     });
   }

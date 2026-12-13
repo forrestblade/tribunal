@@ -515,8 +515,19 @@ export class Store {
     return this.run("UPDATE scheduled SET done_at = ? WHERE id = ? AND done_at IS NULL", at, id).changes === 1;
   }
 
-  cancelScheduled(kind: ScheduledKind, userId: string, at: number): void {
-    this.run("UPDATE scheduled SET done_at = ? WHERE kind = ? AND user_id = ? AND done_at IS NULL", at, kind, userId);
+  /**
+   * Cancel a user's open scheduled actions of one mode, live or trial run. The mode is the mode of
+   * the case each action belongs to, so lifting a live ban leaves a trial-run unban due, and back.
+   */
+  cancelScheduled(kind: ScheduledKind, userId: string, shadow: boolean, at: number): void {
+    this.run(
+      `UPDATE scheduled SET done_at = ? WHERE kind = ? AND user_id = ? AND done_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM cases WHERE cases.id = scheduled.case_id AND cases.shadow <> ?)`,
+      at,
+      kind,
+      userId,
+      flag(shadow),
+    );
   }
 
   addPending(kind: PendingKind, userId: string, caseId: number, minutes: number | null, at: number): void {
