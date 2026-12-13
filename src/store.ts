@@ -442,8 +442,13 @@ export class Store {
     ).map(toBan);
   }
 
-  liftBan(userId: string, at: number): void {
-    this.run("UPDATE bans SET lifted_at = ? WHERE user_id = ? AND lifted_at IS NULL", at, userId);
+  liftBan(userId: string, shadow: boolean, at: number): void {
+    this.run(
+      "UPDATE bans SET lifted_at = ? WHERE user_id = ? AND shadow = ? AND lifted_at IS NULL",
+      at,
+      userId,
+      flag(shadow),
+    );
   }
 
   // No-contact orders -------------------------------------------------------

@@ -416,6 +416,15 @@ describe("housekeeping", () => {
     expect(engine.appealable()).toEqual([]);
   });
 
+  it("leaves trial-run bans alone when a live ban is lifted", () => {
+    banT(true);
+    const live = new Engine(store, DEFAULT_POLICY, false, () => now);
+    store.addBan({ userId: "T", caseId: 999, imposedAt: now, until: null, shadow: false });
+    live.banLiftedElsewhere("T");
+    expect(store.activeBan("T", false)).toBeNull();
+    expect(store.activeBan("T", true)).not.toBeNull();
+  });
+
   it("lists banned members for appeals", () => {
     const c = banT();
     expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY }]);
