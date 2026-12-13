@@ -9,6 +9,7 @@ import { DEFAULT_POLICY } from "../src/policy.js";
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
   scripts: Record<string, string>;
+  engines: { node: string };
 };
 const env = { DISCORD_TOKEN: "t" };
 const ids = { applicationId: "1", guildId: "2", courtChannelId: "3", logChannelId: "4" };
@@ -118,5 +119,20 @@ describe("README", () => {
     for (const name of used) expect(pkg.scripts, name).toHaveProperty(name);
     expect(readme).toContain("npm start");
     expect(pkg.scripts).toHaveProperty("start");
+  });
+
+  it("states the Node version that engines asks for, and CI tests it", () => {
+    const min = /^>=(\d+)\.(\d+)\.0$/.exec(pkg.engines.node);
+    expect(min, pkg.engines.node).not.toBeNull();
+    const short = `${min![1]}.${min![2]}`;
+    const stated = [...readme.matchAll(/Node\.js (\d+\.\d+)/g)].map((m) => m[1]);
+    expect(stated.length).toBeGreaterThanOrEqual(1);
+    for (const v of stated) expect(v).toBe(short);
+    const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const matrix = /node: \[([^\]]+)\]/
+      .exec(ci)![1]!
+      .split(",")
+      .map((s) => s.trim());
+    expect(matrix).toContain(`${short}.0`);
   });
 });
