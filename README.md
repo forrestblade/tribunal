@@ -40,6 +40,18 @@ Built for one server at a time. TypeScript, discord.js 14, SQLite through `node:
 
 **Trial run.** With `"shadow": true` in the config everything works, strikes and ladders included, but nothing is applied to anyone. Run that for a couple of weeks, read the log, adjust the numbers, then set it to `false`.
 
+## A case, start to finish
+
+A server of 15 regulars, default policy, live mode. Ana thinks Ben has been needling people all evening and Ben has a clean record.
+
+1. Ana types `/case who:@Ben punishment:Warning reason:"kept baiting people in #general" rule:"Be decent to each other"`. A clean record means a warning is the highest step she can ask for; `/case ... punishment:Timeout 24h` would be refused with "Ben is at level 0, so the most a case can ask for is Warning".
+2. The engine freezes the voter list: the 13 people who are neither Ana nor Ben and are past their first 14 days. It needs 3 yes votes and a majority of votes cast, within 30 minutes.
+3. A card appears in the court channel with Yes and No. It shows turnout ("6 of 13 have voted"), not the count.
+4. At the 30 minute mark there are 4 yes and 2 no. 4 is at least 3 and more than half of 6, so it passes. It didn't close earlier because 7 people still hadn't voted, and 7 more no votes could still have sunk it.
+5. The bot DMs Ben the warning, records a level 1 strike, updates the card with the result and every voter's name, and writes a line to the log channel. `/record @Ben` now shows level 1, and the next case against him can ask for a 1 hour timeout. After 30 clean days he drops back to level 0.
+
+In trial-run mode the same thing happens, except the bot's DM tells Ben what would have happened and the strike lives in the trial-run records, apart from live ones.
+
 ## Commands
 
 |                                                       |                                                                                          |
@@ -102,6 +114,8 @@ Run `npm run register` again whenever you change the steps or the rules in `conf
 | `databasePath`                                               | Default `data/tribunal.db`                                                 |
 | `policy`                                                     | Any subset of the policy in `src/policy.ts`, deep-merged over the defaults |
 
+Nested objects such as `breaker` or `appeal` merge key by key, so `"breaker": { "maxCasesPerHour": 3 }` keeps the default pause. A step list (`memberSteps`, `newcomerSteps`) replaces the default list whole. The merged policy is validated at startup and the bot refuses to start on a bad value. To read the config from somewhere other than `./config.json`, set `TRIBUNAL_CONFIG=/path/to/config.json`.
+
 Everything in the ladder is configurable. Example, a gentler server:
 
 ```json
@@ -123,7 +137,7 @@ Step ids are stable names used in commands and the database; keep them when you 
 ```sh
 npm ci
 npm run check       # typecheck, lint (eslint + prettier), tests
-npm test            # 95 tests: rules engine, store, rendering, Discord actions, no-contact guard, the bot through fake Discord objects
+npm test            # 104 tests: rules engine, store, rendering, Discord actions, no-contact guard, the bot through fake Discord objects
 npm run build
 ```
 
