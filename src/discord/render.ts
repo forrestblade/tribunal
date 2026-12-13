@@ -177,9 +177,10 @@ export function logLine(c: CaseRecord, policy: Policy, tally: Tally, effects: Ef
   return [head, ...effects.map((e) => effectText(e, c.shadow)), ...notes].join(" ");
 }
 
-export function unbanLogLine(caseId: number, userId: string, shadow: boolean, notes: string[]): string {
+export function unbanLogLine(caseId: number, userId: string, shadow: boolean, notes: string[], appeal = false): string {
   const verb = shadow ? "would have lifted" : "lifted";
-  return [`Case #${caseId}: ${verb} ${mention(userId)}'s ban, time served.`, ...notes].join(" ");
+  const why = appeal ? "as the appeal decided" : "time served";
+  return [`Case #${caseId}: ${verb} ${mention(userId)}'s ban, ${why}.`, ...notes].join(" ");
 }
 
 export function unbanRetryLogLine(caseId: number, userId: string, retryAt: number, notes: string[]): string {

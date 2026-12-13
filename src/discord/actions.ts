@@ -1,6 +1,7 @@
 // Applies the engine's effects to Discord. The only file that kicks, bans or times anyone out.
 import { DiscordAPIError, RESTJSONErrorCodes, type Guild, type GuildMember } from "discord.js";
 import type { Effect } from "../engine/engine.js";
+import { when } from "../format.js";
 import { errorMessage } from "../logger.js";
 import type { Policy } from "../policy.js";
 import type { Store } from "../store.js";
@@ -8,6 +9,8 @@ import type { CaseRecord } from "../types.js";
 import { dmForEffect } from "./render.js";
 
 const MIN = 60_000;
+/** How long to wait before asking Discord again for an unban it refused. */
+export const UNBAN_RETRY_MS = 60 * MIN;
 
 /** Effects aimed at one person that the bot carries out directly. */
 type Punishment = Exclude<Effect, { type: "noContact" | "unban" }>;
@@ -55,8 +58,14 @@ export class Actions {
     switch (e.type) {
       case "noContact":
         return [];
-      case "unban":
-        return (await this.liftBan(e.userId, c)).notes;
+      case "unban": {
+        // The appeal has already lifted the ban on record; if Discord refuses, the clock asks again.
+        const { lifted, notes } = await this.liftBan(e.userId, c);
+        if (lifted) return notes;
+        const retryAt = this.now() + UNBAN_RETRY_MS;
+        this.store.schedule("unban", e.userId, c.id, retryAt);
+        return [...notes, `Trying again ${when(retryAt, "R")}.`];
+      }
       case "warn":
       case "cooloff":
       case "timeout":

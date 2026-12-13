@@ -7,11 +7,9 @@ import { errorMessage, logger } from "../logger.js";
 import type { Policy } from "../policy.js";
 import type { Store } from "../store.js";
 import type { CaseRecord } from "../types.js";
-import type { Actions } from "./actions.js";
+import { UNBAN_RETRY_MS, type Actions } from "./actions.js";
 import { caseLink, closedCard, logLine, openCard, unbanLogLine, unbanRetryLogLine } from "./render.js";
 
-/** How long to wait before asking Discord again for an unban it refused. */
-const UNBAN_RETRY_MS = 60 * 60_000;
 /** How long to wait before posting again a case card Discord refused. */
 const REPOST_MS = 60_000;
 
@@ -141,7 +139,7 @@ export class Court {
           this.engine.liftDueBan(job.userId, job.caseId);
           this.store.finishScheduled(job.id, this.now());
         });
-        await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes));
+        await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes, c.kind === "appeal"));
       } else {
         const retryAt = this.now() + UNBAN_RETRY_MS;
         this.store.tx(() => {

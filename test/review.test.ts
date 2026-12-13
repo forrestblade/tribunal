@@ -242,7 +242,7 @@ describe("unbans", () => {
     expect(after.store.activeBan(T, false)).toBeNull();
   });
 
-  it.skip("tries an appeal's unban again when Discord refuses it", async () => {
+  it("tries an appeal's unban again when Discord refuses it", async () => {
     const w = server();
     await banFor30Days(w);
     time.now += 15 * DAY;
@@ -257,6 +257,7 @@ describe("unbans", () => {
     time.now += 60 * MIN;
     await w.tick();
     expect(w.banned.has(T)).toBe(false);
+    expect(w.discord.logs.at(-1)).toBe(`Case #${appeal}: lifted <@${T}>'s ban, as the appeal decided.`);
     await w.tick();
     time.now += 60 * MIN;
     await w.tick();

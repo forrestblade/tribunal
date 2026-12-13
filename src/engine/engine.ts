@@ -626,11 +626,14 @@ export class Engine {
   /**
    * The case behind a scheduled unban, if that ban is still active and ours to lift. Writes nothing.
    * The ban is looked up as it was imposed, live or trial run, whatever the bot runs as now.
+   * A passed appeal whose unban Discord refused is retried from the appeal's case, for as long
+   * as the bot has not banned the person again since.
    */
   banToLift(userId: string, caseId: number): CaseRecord | null {
     const c = this.store.getCase(caseId);
     if (!c) return null;
     const ban = this.store.activeBan(userId, c.shadow);
+    if (c.kind === "appeal") return c.status === "passed" && c.targetId === userId && !ban ? c : null;
     return ban && ban.caseId === caseId ? c : null;
   }
 
