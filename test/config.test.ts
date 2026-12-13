@@ -45,10 +45,12 @@ describe("parseConfig", () => {
     expect(() => parseConfig(base, {})).toThrow("DISCORD_TOKEN");
   });
 
-  it("accepts the example config", async () => {
+  it("accepts the example config once the placeholder ids are replaced", async () => {
     const { readFileSync } = await import("node:fs");
     const raw = JSON.parse(readFileSync(new URL("../config.example.json", import.meta.url), "utf8"));
-    expect(() => parseConfig(raw, { DISCORD_TOKEN: "t" })).not.toThrow();
+    expect(() => parseConfig(raw, { DISCORD_TOKEN: "t" })).toThrow("still the placeholder");
+    const filled = { ...raw, ...base };
+    expect(() => parseConfig(filled, { DISCORD_TOKEN: "t" })).not.toThrow();
   });
 });
 

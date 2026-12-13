@@ -58,17 +58,23 @@ export const policySchema = z.object({
   }),
 });
 
+/** A Discord id (a snowflake), and not the all-zero placeholder from config.example.json. */
+const discordId = z
+  .string()
+  .regex(/^\d+$/, "must be a Discord id: digits only, from Copy ID with Developer Mode on")
+  .refine((s) => !/^0+$/.test(s), "still the placeholder from config.example.json; paste the real id");
+
 export const configSchema = z.object({
   /** Bot token. Prefer the DISCORD_TOKEN environment variable; this is a fallback. */
   token: z.string().min(1).optional(),
   /** Application (client) id from the Developer Portal. */
-  applicationId: z.string().regex(/^\d+$/),
+  applicationId: discordId,
   /** The one server this bot serves. */
-  guildId: z.string().regex(/^\d+$/),
+  guildId: discordId,
   /** Where vote cards are posted. Members need to be able to see and press buttons here. */
-  courtChannelId: z.string().regex(/^\d+$/),
+  courtChannelId: discordId,
   /** Where results and the audit trail go. Can be the same channel. */
-  logChannelId: z.string().regex(/^\d+$/),
+  logChannelId: discordId,
   /** Record everything, act on nothing. Start here. */
   shadow: z.boolean().default(true),
   /** Short names for the server rules, shown as a menu when filing. */
