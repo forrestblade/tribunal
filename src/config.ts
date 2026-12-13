@@ -162,8 +162,18 @@ export function readConfigFile(path: string): unknown {
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new ConfigError(`${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+    throw new ConfigError(`${path} is not valid JSON: ${jsonProblem(e)}`);
   }
+}
+
+/**
+ * The parser's complaint without the slice of the file V8 quotes for some errors
+ * (`Unexpected token 'M', ..."token": MTIz"...`): that slice can be part of the token.
+ */
+function jsonProblem(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e);
+  if (!/["']/.test(message)) return message;
+  return `${message.replace(/["'][\s\S]*$/, "").replace(/[\s,]+$/, "")}; check the quotes and commas`;
 }
 
 export function loadConfig(path = configPath()): Config {

@@ -126,6 +126,26 @@ describe("loading the file", () => {
     expect(() => loadSettings(bad)).toThrow(`${bad}: invalid config`);
   });
 
+  it("does not echo any of the file, which may hold the token, when the JSON is broken", () => {
+    const secret = "MTIzNDU2Nzg5.GabcDE.hmacHMAChmacHMAC";
+    for (const [name, text] of [
+      ["unquoted.json", `{"token": ${secret}}`],
+      ["after.json", `{"token": "${secret}", "shadow": tru}`],
+      ["trailing.json", `{"token": "${secret}"} x`],
+    ] as const) {
+      const path = file(name, text);
+      let message = "";
+      try {
+        loadConfig(path);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toContain(`${path} is not valid JSON`);
+      const detail = message.slice(path.length);
+      for (let i = 0; i + 4 <= secret.length; i++) expect(detail).not.toContain(secret.slice(i, i + 4));
+    }
+  });
+
   it("loads the settings without a token, for the invite link", () => {
     const ok = file("ok.json", JSON.stringify(base));
     expect(loadSettings(ok).guildId).toBe("2");
