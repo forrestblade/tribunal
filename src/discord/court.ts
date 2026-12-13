@@ -63,6 +63,14 @@ export class Court {
         content: pings.map(mention).join(" "),
         ...openCard(c, this.policy, this.engine.tally(c), this.store.statements(c.id)),
       });
+      // The clock may have closed the case while Discord was taking the card. Settling it saw no
+      // card, so it posts the closed card itself; this one would be a second card with live buttons.
+      const now = this.store.getCase(c.id);
+      if (now && now.status !== "open") {
+        this.postAgainAt.delete(c.id);
+        await message.delete().catch((e) => logger.warn(`could not remove the open card of closed case #${c.id}`, e));
+        return now;
+      }
       this.store.setCaseMessage(c.id, message.channelId, message.id);
       this.postAgainAt.delete(c.id);
       return this.store.getCase(c.id) ?? { ...c, channelId: message.channelId, messageId: message.id };

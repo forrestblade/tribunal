@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { DAY, START, apiError, time, world, type DiscordState } from "./fake-discord.js";
 
 const MIN = 60_000;
@@ -151,6 +151,32 @@ describe("report, vote, punish", () => {
     const card = w.discord.posted.find((p) => p.id === w.store.getCase(id)!.messageId)!;
     expect((card.edits.at(-1) as { components: unknown[] }).components).toEqual([]);
     expect(w.discord.logs.at(-1)).toMatch(/^Case #5: Ban 30 days passed 10-0\./);
+  });
+});
+
+describe("the card", () => {
+  it("does not leave an open card for a case that closed while Discord was still taking it", async () => {
+    const w = server();
+    type Send = (payload: unknown) => Promise<unknown>;
+    const channel = (await w.guild.channels.fetch("200")) as { send: Mock<Send> };
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const send = channel.send.getMockImplementation()!;
+    channel.send.mockImplementationOnce(async (payload: unknown) => {
+      await held;
+      return send(payload);
+    });
+    await w.slash("case", "P", { who: T, punishment: "warn", reason: "rude", voice: false });
+    const id = w.store.openCases()[0]!.id;
+    // Discord is slow with the open card; the window runs out and the clock closes the case meanwhile.
+    time.now = w.store.getCase(id)!.closesAt;
+    await w.tick();
+    expect(w.store.getCase(id)!.status).toBe("failed");
+    release();
+    for (let n = 0; n < 6; n++) await new Promise((r) => setTimeout(r, 0));
+    const live = w.discord.posted.filter((p) => !p.deleted);
+    expect(live).toHaveLength(1);
+    expect((live[0]!.payload as { components: unknown[] }).components).toEqual([]);
   });
 });
 

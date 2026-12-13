@@ -45,7 +45,7 @@ export function discordState() {
   return {
     calls: [] as string[],
     members: new Collection<string, FakeMember>(),
-    posted: [] as { id: string; payload: unknown; edits: unknown[] }[],
+    posted: [] as { id: string; payload: unknown; edits: unknown[]; deleted: boolean }[],
     logs: [] as string[],
     banned: new Set<string>(),
   };
@@ -138,13 +138,18 @@ export function world(opts: WorldOptions = {}) {
     id: "200",
     isTextBased: () => true,
     send: vi.fn(async (payload: unknown) => {
-      const msg = { id: `m${posted.length + 1}`, channelId: "200", payload, edits: [] as unknown[] };
+      const msg = { id: `m${posted.length + 1}`, channelId: "200", payload, edits: [] as unknown[], deleted: false };
       posted.push(msg);
-      return msg;
+      return {
+        ...msg,
+        delete: vi.fn(async () => {
+          msg.deleted = true;
+        }),
+      };
     }),
     messages: {
       fetch: vi.fn(async (id: string) => {
-        const msg = posted.find((p) => p.id === id);
+        const msg = posted.find((p) => p.id === id && !p.deleted);
         if (!msg) throw new Error("Unknown Message");
         return { edit: vi.fn(async (payload: unknown) => msg.edits.push(payload)) };
       }),
