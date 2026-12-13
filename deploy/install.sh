@@ -54,8 +54,8 @@ EOF
 fi
 if [ ! -f "$APP_DIR/config.json" ]; then
   first_run=1
-  cp "$APP_DIR/config.example.json" "$APP_DIR/config.json"
-  chown tribunal:tribunal "$APP_DIR/config.json"
+  # Owner-only: the README allows the token in config.json instead of the env file.
+  install -m 600 -o tribunal -g tribunal "$APP_DIR/config.example.json" "$APP_DIR/config.json"
 fi
 
 if [ "$first_run" -eq 1 ]; then
