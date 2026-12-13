@@ -1,6 +1,33 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { DEFAULT_POLICY, type Policy } from "./policy.js";
+import { allStepIds, DEFAULT_POLICY, type Policy } from "./policy.js";
+
+/** The last entry of every rule menu, added by the bot. */
+export const OTHER_RULE = "Other";
+/** Discord menus and command choices hold at most 25 entries. */
+export const MENU_MAX = 25;
+/** Longest ban or no-contact order, so its end stays a real date (10 years). */
+const MAX_DAYS = 3650;
+
+/** A string with something in it besides spaces: Discord refuses blank menu entries. */
+const text = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((s) => s.trim().length > 0, "must not be blank");
+
+/** Report any value that appears twice, by `key`, on the list itself. */
+const noRepeats =
+  <T>(key: (item: T) => string, what: string) =>
+  (items: T[], ctx: z.RefinementCtx) => {
+    const seen = new Set<string>();
+    for (const item of items) {
+      const k = key(item);
+      if (seen.has(k)) ctx.addIssue({ code: "custom", message: `${what} "${k}" is there twice` });
+      seen.add(k);
+    }
+  };
 
 const share = z.enum(["majority", "two-thirds", "three-quarters"]);
 
@@ -16,12 +43,12 @@ const punishment = z.discriminatedUnion("type", [
       .max(28 * 24 * 60),
   }),
   z.strictObject({ type: z.literal("kick") }),
-  z.strictObject({ type: z.literal("ban"), days: z.number().int().positive().nullable() }),
+  z.strictObject({ type: z.literal("ban"), days: z.number().int().positive().max(MAX_DAYS).nullable() }),
 ]);
 
 const step = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
-  label: z.string().min(1).max(40),
+  label: text(40),
   level: z.number().int().min(1).nullable(),
   punishment,
   yes: z.number().int().min(1),
@@ -36,31 +63,50 @@ const step = z.strictObject({
   retryAfterFailMinutes: z.number().int().min(0),
 });
 
+const steps = z
+  .array(step)
+  .min(1)
+  .superRefine(noRepeats((s: z.infer<typeof step>) => s.id, "step id"));
+
 const voteRule = { yes: z.number().int().min(1), share, windowMinutes: z.number().int().min(1) };
 
-export const policySchema = z.strictObject({
-  memberMinDays: z.number().min(0),
-  strikeWindowDays: z.number().positive(),
-  decayDays: z.number().positive(),
-  involvementDays: z.number().min(0),
-  retaliationLockHours: z.number().min(0),
-  witnessWindowMinutes: z.number().positive(),
-  voiceRetentionDays: z.number().positive(),
-  breaker: z.strictObject({ maxCasesPerHour: z.number().int().positive(), pauseMinutes: z.number().int().positive() }),
-  memberSteps: z.array(step).min(1),
-  newcomerSteps: z.array(step).min(1),
-  noContact: z.strictObject({
-    ...voteRule,
-    days: z.number().positive(),
-    retryAfterFailMinutes: z.number().int().min(0),
-  }),
-  appeal: z.strictObject({
-    ...voteRule,
-    afterFractionOfBan: z.number().min(0).max(1),
-    permanentAfterDays: z.number().min(0),
-    retryAfterFailDays: z.number().min(0),
-  }),
-});
+export const policySchema = z
+  .strictObject({
+    memberMinDays: z.number().min(0),
+    strikeWindowDays: z.number().positive(),
+    decayDays: z.number().positive(),
+    involvementDays: z.number().min(0),
+    retaliationLockHours: z.number().min(0),
+    witnessWindowMinutes: z.number().positive(),
+    voiceRetentionDays: z.number().positive(),
+    breaker: z.strictObject({
+      maxCasesPerHour: z.number().int().positive(),
+      pauseMinutes: z.number().int().positive(),
+    }),
+    memberSteps: steps,
+    newcomerSteps: steps,
+    noContact: z.strictObject({
+      ...voteRule,
+      days: z.number().positive().max(MAX_DAYS),
+      retryAfterFailMinutes: z.number().int().min(0),
+    }),
+    appeal: z.strictObject({
+      ...voteRule,
+      afterFractionOfBan: z.number().min(0).max(1),
+      permanentAfterDays: z.number().min(0),
+      retryAfterFailDays: z.number().min(0),
+    }),
+  })
+  .superRefine((policy, ctx) => {
+    // The /case punishment menu lists every step id once, from both tracks.
+    const ids = allStepIds(policy).length;
+    if (ids > MENU_MAX) {
+      ctx.addIssue({
+        code: "custom",
+        message: `${ids} different step ids across memberSteps and newcomerSteps; Discord's menu holds ${MENU_MAX}`,
+      });
+    }
+  });
 
 /** A Discord id (a snowflake), and not the all-zero placeholder from config.example.json. */
 const discordId = z
@@ -83,9 +129,11 @@ export const configSchema = z.strictObject({
   shadow: z.boolean().default(true),
   /** Short names for the server rules, shown as a menu when filing. */
   rules: z
-    .array(z.string().min(1).max(100))
+    .array(text(100))
     // Discord menus hold 25 entries and the last one is always "Other".
-    .max(24)
+    .max(MENU_MAX - 1)
+    .superRefine(noRepeats((r: string) => r, "rule"))
+    .refine((rules) => !rules.includes(OTHER_RULE), `"${OTHER_RULE}" is added to the menu by the bot; leave it out`)
     .default(["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]),
   databasePath: z.string().default("data/tribunal.db"),
   /**
@@ -120,6 +168,9 @@ function parse(raw: unknown): { settings: Settings; fileToken: string | undefine
   const top = configSchema.safeParse(raw);
   if (!top.success) throw new ConfigError(`invalid config:\n${describe(top.error, "")}`);
   const { token: fileToken, ...parsed } = top.data;
+  // deepMerge skips these keys and zod drops a top-level __proto__, so look at the file's own object.
+  const reserved = reservedKey((raw as { policy?: unknown }).policy, "policy");
+  if (reserved) throw new ConfigError(`invalid policy:\n  ${reserved}`);
   const merged = policySchema.safeParse(deepMerge(DEFAULT_POLICY, parsed.policy));
   if (!merged.success) throw new ConfigError(`invalid policy:\n${describe(merged.error, "policy")}`);
   const policy: Policy = merged.data;
@@ -135,6 +186,26 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
   if (!token) throw new ConfigError('set DISCORD_TOKEN in the environment or "token" in config.json');
   return { ...settings, token };
 }
+const RESERVED = ["__proto__", "constructor", "prototype"];
+
+/** The first object key that can't be merged safely, as "where: message", or null. */
+function reservedKey(v: unknown, where: string): string | null {
+  if (Array.isArray(v)) {
+    for (const [i, item] of v.entries()) {
+      const found = reservedKey(item, `${where}.${i}`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isPlainObject(v)) return null;
+  for (const k of Object.keys(v)) {
+    if (RESERVED.includes(k)) return `${where}: Unrecognized key: "${k}"`;
+    const found = reservedKey(v[k], `${where}.${k}`);
+    if (found) return found;
+  }
+  return null;
+}
+
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -143,7 +214,7 @@ export function deepMerge<T>(base: T, over: unknown): T {
   if (!isPlainObject(base) || !isPlainObject(over)) return (over === undefined ? base : over) as T;
   const out: Record<string, unknown> = { ...base };
   for (const [k, v] of Object.entries(over)) {
-    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    if (RESERVED.includes(k)) continue;
     out[k] = deepMerge(out[k], v);
   }
   return out as T;

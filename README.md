@@ -156,17 +156,17 @@ Every script reads `./config.json`, or the file in `TRIBUNAL_CONFIG` (`TRIBUNAL_
 
 `config.json` is plain JSON. Only the four ids are required; everything else has a default. Unknown keys are an error.
 
-| Key              | Default                                                                             | What                                                                                                                   |
-| ---------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `applicationId`  | required                                                                            | Application ID from the Developer Portal                                                                               |
-| `guildId`        | required                                                                            | The one server this bot serves                                                                                         |
-| `courtChannelId` | required                                                                            | Text channel for vote cards. Members need to see it and press buttons there.                                           |
-| `logChannelId`   | required                                                                            | Text channel for results. Can be the court channel.                                                                    |
-| `token`          | none                                                                                | Bot token, used when `DISCORD_TOKEN` is unset or empty                                                                 |
-| `shadow`         | `true`                                                                              | `true` for a trial run (record everything, act on nothing), `false` to act                                             |
-| `rules`          | `["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]` | Short rule names shown as a menu when filing, 1 to 100 characters each, at most 24 (the menu adds "Other" as the 25th) |
-| `databasePath`   | `"data/tribunal.db"`                                                                | SQLite file, relative to the directory the bot starts in. The folder is created if missing.                            |
-| `policy`         | `{}`                                                                                | Changes to the rules of the game, merged over the defaults below                                                       |
+| Key              | Default                                                                             | What                                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `applicationId`  | required                                                                            | Application ID from the Developer Portal                                                                                                      |
+| `guildId`        | required                                                                            | The one server this bot serves                                                                                                                |
+| `courtChannelId` | required                                                                            | Text channel for vote cards. Members need to see it and press buttons there.                                                                  |
+| `logChannelId`   | required                                                                            | Text channel for results. Can be the court channel.                                                                                           |
+| `token`          | none                                                                                | Bot token, used when `DISCORD_TOKEN` is unset or empty                                                                                        |
+| `shadow`         | `true`                                                                              | `true` for a trial run (record everything, act on nothing), `false` to act                                                                    |
+| `rules`          | `["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]` | Short rule names shown as a menu when filing, 1 to 100 characters each, not blank, no repeats, at most 24 (the menu adds "Other" as the 25th) |
+| `databasePath`   | `"data/tribunal.db"`                                                                | SQLite file, relative to the directory the bot starts in. The folder is created if missing.                                                   |
+| `policy`         | `{}`                                                                                | Changes to the rules of the game, merged over the defaults below                                                                              |
 
 ### Policy
 
@@ -183,7 +183,7 @@ Every script reads `./config.json`, or the file in `TRIBUNAL_CONFIG` (`TRIBUNAL_
 | `voiceRetentionDays`              | `7`            | How long the who-was-in-voice log is kept                                                                        |
 | `breaker.maxCasesPerHour`         | `5`            | Cases filed in an hour before filing pauses                                                                      |
 | `breaker.pauseMinutes`            | `60`           | How long filing pauses                                                                                           |
-| `noContact.days`                  | `7`            | How long a no-contact order lasts                                                                                |
+| `noContact.days`                  | `7`            | How long a no-contact order lasts, at most 3650 (10 years)                                                       |
 | `noContact.yes`                   | `4`            | Yes votes needed                                                                                                 |
 | `noContact.share`                 | `"two-thirds"` | Share of votes cast that must be yes                                                                             |
 | `noContact.windowMinutes`         | `120`          | Voting window                                                                                                    |
@@ -201,20 +201,20 @@ Shares: `"majority"` is more yes than no, `"two-thirds"` is at least 2/3 of vote
 
 Each step in `memberSteps` and `newcomerSteps` has every one of these fields:
 
-| Field                   | What                                                                                                                                                                                                                                |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`                    | Lowercase letters, digits and dashes. Stable: used in commands and the database, so keep it when you change numbers.                                                                                                                |
-| `label`                 | Shown in menus and on cards, 1 to 40 characters                                                                                                                                                                                     |
-| `level`                 | Ladder level, 1 or more. A case can ask for at most one level above the person's current one. `null` is outside the ladder: no strike.                                                                                              |
-| `punishment`            | One of `{ "type": "cooloff", "minutes": 10 }`, `{ "type": "warn" }`, `{ "type": "timeout", "minutes": 60 }` (at most 40320, Discord's 28 days), `{ "type": "kick" }`, `{ "type": "ban", "days": 30 }` (`"days": null` is permanent) |
-| `yes`                   | Yes votes needed, not counting the person who filed                                                                                                                                                                                 |
-| `share`                 | As above                                                                                                                                                                                                                            |
-| `windowMinutes`         | Voting window, 1 to 46080 (32 days)                                                                                                                                                                                                 |
-| `witnessYes`            | Yes votes that must come from voice witnesses when the case is about voice                                                                                                                                                          |
-| `closeOnThreshold`      | `true` passes the moment `yes` and the share are met; `false` waits until the result can't change or the window ends                                                                                                                |
-| `retryAfterFailMinutes` | Wait after a failed vote before the same step can be proposed against the same person                                                                                                                                               |
+| Field                   | What                                                                                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                    | Lowercase letters, digits and dashes, once per track. Stable: used in commands and the database, so keep it when you change numbers.                                                                                                              |
+| `label`                 | Shown in menus and on cards, 1 to 40 characters, not blank                                                                                                                                                                                        |
+| `level`                 | Ladder level, 1 or more. A case can ask for at most one level above the person's current one. `null` is outside the ladder: no strike.                                                                                                            |
+| `punishment`            | One of `{ "type": "cooloff", "minutes": 10 }`, `{ "type": "warn" }`, `{ "type": "timeout", "minutes": 60 }` (at most 40320, Discord's 28 days), `{ "type": "kick" }`, `{ "type": "ban", "days": 30 }` (at most 3650; `"days": null` is permanent) |
+| `yes`                   | Yes votes needed, not counting the person who filed                                                                                                                                                                                               |
+| `share`                 | As above                                                                                                                                                                                                                                          |
+| `windowMinutes`         | Voting window, 1 to 46080 (32 days)                                                                                                                                                                                                               |
+| `witnessYes`            | Yes votes that must come from voice witnesses when the case is about voice                                                                                                                                                                        |
+| `closeOnThreshold`      | `true` passes the moment `yes` and the share are met; `false` waits until the result can't change or the window ends                                                                                                                              |
+| `retryAfterFailMinutes` | Wait after a failed vote before the same step can be proposed against the same person                                                                                                                                                             |
 
-At least one track needs a step with id `"cooloff"`. After changing steps, run `npm run register` so the menus match.
+At least one track needs a step with id `"cooloff"`. The two tracks together can use at most 25 different ids, the most Discord's punishment menu holds. After changing steps, run `npm run register` so the menus match.
 
 ### Examples
 

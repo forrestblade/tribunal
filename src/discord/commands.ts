@@ -5,6 +5,7 @@ import {
   SlashCommandBuilder,
   type RESTPostAPIApplicationCommandsJSONBody,
 } from "discord.js";
+import { OTHER_RULE } from "../config.js";
 import { allStepIds, stepLabel, type Policy } from "../policy.js";
 
 export const COMMANDS = {
@@ -29,7 +30,7 @@ export const OPTIONS = {
   second: "second",
 } as const;
 
-export const OTHER_RULE = "Other";
+export { OTHER_RULE };
 export const REASON_MAX = 500;
 
 export function buildCommands(policy: Policy, rules: string[]): RESTPostAPIApplicationCommandsJSONBody[] {
