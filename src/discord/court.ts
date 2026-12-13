@@ -3,7 +3,7 @@
 import type { Guild, GuildTextBasedChannel } from "discord.js";
 import type { Engine, Settled } from "../engine/engine.js";
 import { channelMention, mention } from "../format.js";
-import { logger } from "../logger.js";
+import { errorMessage, logger } from "../logger.js";
 import type { Policy } from "../policy.js";
 import type { Store } from "../store.js";
 import type { CaseRecord } from "../types.js";
@@ -90,10 +90,16 @@ export class Court {
     this.store.markActed(s.case.id, this.now());
     const tally = this.engine.tally(s.case);
     const card = closedCard(s.case, this.policy, tally, this.store.statements(s.case.id), s.effects, notes);
-    const message = s.case.messageId ? await this.channel.messages.fetch(s.case.messageId).catch(() => null) : null;
-    if (message) await message.edit(card);
-    else await this.channel.send(card);
-    await this.log(logLine(s.case, this.policy, tally, s.effects, notes));
+    // The log line goes out even if the court channel is gone or closed to the bot: it is the record.
+    const logNotes = [...notes];
+    try {
+      const message = s.case.messageId ? await this.channel.messages.fetch(s.case.messageId).catch(() => null) : null;
+      if (message) await message.edit(card);
+      else await this.channel.send(card);
+    } catch (e) {
+      logNotes.push(`Could not update the card: ${errorMessage(e)}`);
+    }
+    await this.log(logLine(s.case, this.policy, tally, s.effects, logNotes));
   }
 
   /** Close cases past their deadline and lift bans that have run their course. */

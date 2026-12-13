@@ -158,7 +158,7 @@ describe("a vote that decides a case", () => {
     expect(w.discord.logs).toHaveLength(1);
   });
 
-  it.skip("still logs the result when the court card cannot be posted or edited", async () => {
+  it("still logs the result when the court card cannot be posted or edited", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
     await vote(w, id, voters.slice(0, 3));
