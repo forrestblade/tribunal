@@ -265,6 +265,25 @@ describe("unbans", () => {
   });
 });
 
+describe("an appeal's unban retried later", () => {
+  it("does not lift a ban the bot imposed again after the appeal", async () => {
+    const w = server();
+    await banFor30Days(w);
+    time.now += 15 * DAY;
+    const filed = await w.slash("appeal", "V1", { who: T, reason: "they apologised" });
+    const appeal = Number(/Filed case #(\d+)/.exec(replyText(filed.editReply))![1]);
+    w.guild.members.unban.mockRejectedValueOnce(apiError(50013, "Missing Permissions", 403));
+    await vote(w, appeal, ["P", "V2", "V3", "V4", "V5", "V6", "V7"]);
+    // A later case bans them again before the retry comes round.
+    w.store.addBan({ userId: T, caseId: 99, imposedAt: time.now, until: null, shadow: false });
+
+    time.now += 60 * MIN;
+    await w.tick();
+    expect(w.banned.has(T)).toBe(true);
+    expect(w.store.dueScheduled(time.now + 365 * DAY)).toEqual([]);
+  });
+});
+
 describe("shutting down", () => {
   it.skip("waits for a case being carried out before it stops", async () => {
     const w = server();
