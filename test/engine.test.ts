@@ -79,6 +79,16 @@ describe("filing", () => {
     expectNo(file("warn", { proposer: member("P", { timedOutUntil: now + HOUR }) }), "timed out");
   });
 
+  it("refuses a blank reason on every kind of case, since Discord will not post an empty field", () => {
+    expectNo(file("warn", { reason: "   \n " }), "Give a reason");
+    expectNo(
+      engine.fileNoContact({ proposer: by("P"), a: by("T"), b: by("V1"), reason: " ", members }),
+      "Give a reason",
+    );
+    expectNo(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "", members }), "Give a reason");
+    expect(store.openCases()).toHaveLength(0);
+  });
+
   it("puts newcomers on their own track", () => {
     members.push(member("N", { joinedAt: now - 2 * DAY }));
     expectNo(file("warn", { target: by("N") }), "newcomer");

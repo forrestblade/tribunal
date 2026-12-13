@@ -220,6 +220,11 @@ export class Engine {
     return null;
   }
 
+  /** A blank reason would leave the card's Reason field empty, which Discord refuses to post. */
+  private checkReason(reason: string): string | null {
+    return reason.trim() ? null : "Give a reason: say what happened.";
+  }
+
   private checkActionable(m: MemberInfo, what: string): string | null {
     if (m.isBot) return `Bots can't ${what}.`;
     if (m.immune) return `${m.name} is the owner, an admin, or ranks above the bot, so the bot can't act on them.`;
@@ -311,6 +316,7 @@ export class Engine {
       const { proposer, target } = input;
       const early =
         this.checkFilingOpen(proposer) ??
+        this.checkReason(input.reason) ??
         (target.id === proposer.id ? "You can't file a case against yourself." : null) ??
         this.checkActionable(target, "be put on trial");
       if (early) return refuse(early);
@@ -391,6 +397,7 @@ export class Engine {
 
       const problem =
         this.checkFilingOpen(proposer) ??
+        this.checkReason(input.reason) ??
         (a.id === b.id ? "A no-contact order needs two different people." : null) ??
         (proposer.id === a.id || proposer.id === b.id
           ? "A no-contact order has to be proposed by someone outside the feud."
@@ -424,7 +431,7 @@ export class Engine {
     return this.store.tx(() => {
       const { proposer, userId } = input;
       const rule = this.policy.appeal;
-      const closed = this.checkFilingOpen(proposer);
+      const closed = this.checkFilingOpen(proposer) ?? this.checkReason(input.reason);
       if (closed) return refuse(closed);
 
       const ban = this.store.activeBan(userId, this.shadow);
