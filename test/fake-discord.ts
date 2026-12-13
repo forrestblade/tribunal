@@ -90,6 +90,8 @@ export function world(opts: WorldOptions = {}) {
     ownerId: "owner",
     members: {
       me: { roles: { highest: {} } },
+      /** What discord.js keeps current from gateway events once the full list has been fetched. */
+      cache: members,
       fetch: vi.fn(async (id?: string) =>
         id
           ? (members.get(id) ?? Promise.reject(apiError(RESTJSONErrorCodes.UnknownMember, "Unknown Member")))
