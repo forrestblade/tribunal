@@ -1,172 +1,13 @@
 // Drives the bot through fake Discord objects: a slash command files a case, buttons vote,
 // the card updates, the case settles, the punishment is applied and the log is written.
-import { Collection, Events, type Guild, type GuildTextBasedChannel, type Interaction } from "discord.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseConfig } from "../src/config.js";
-import { Actions } from "../src/discord/actions.js";
-import { Bot } from "../src/discord/bot.js";
-import { Court } from "../src/discord/court.js";
-import { Drafts } from "../src/discord/drafts.js";
-import { Interactions } from "../src/discord/interactions.js";
-import { MentionFiling } from "../src/discord/mentions.js";
-import { NoContactGuard } from "../src/discord/no-contact.js";
-import { Engine } from "../src/engine/engine.js";
-import { Store } from "../src/store.js";
-
-const DAY = 86_400_000;
-let now = Date.UTC(2026, 2, 1, 12);
-const clock = () => now;
-
-const config = parseConfig(
-  { applicationId: "1", guildId: "100", courtChannelId: "200", logChannelId: "300", shadow: false },
-  { DISCORD_TOKEN: "t" },
-);
-
-interface FakeMember {
-  id: string;
-  displayName: string;
-  user: { id: string; bot: boolean; username: string };
-  joinedTimestamp: number;
-  communicationDisabledUntilTimestamp: number | null;
-  voice: { channelId: string | null; disconnect: ReturnType<typeof vi.fn> };
-  roles: { highest: { comparePositionTo: (o: unknown) => number } };
-  permissions: { has: () => boolean };
-  guild: unknown;
-  timeout: ReturnType<typeof vi.fn>;
-  kick: ReturnType<typeof vi.fn>;
-}
-
-function world() {
-  const calls: string[] = [];
-  const members = new Collection<string, FakeMember>();
-  const guild = {
-    id: "100",
-    name: "Test",
-    ownerId: "owner",
-    members: {
-      me: { roles: { highest: {} } },
-      fetch: vi.fn(async (id?: string) =>
-        id ? (members.get(id) ?? Promise.reject(new Error("Unknown Member"))) : members,
-      ),
-      ban: vi.fn(async () => calls.push("ban")),
-      unban: vi.fn(async () => calls.push("unban")),
-    },
-    channels: { fetch: vi.fn() },
-    voiceStates: { cache: new Collection() },
-    client: { users: { fetch: vi.fn(async () => ({ send: vi.fn(async () => calls.push("dm")) })) } },
-  };
-  const addMember = (id: string, over: Partial<FakeMember> = {}) => {
-    const m: FakeMember = {
-      id,
-      displayName: id,
-      user: { id, bot: false, username: id },
-      joinedTimestamp: now - 100 * DAY,
-      communicationDisabledUntilTimestamp: null,
-      voice: { channelId: null, disconnect: vi.fn() },
-      roles: { highest: { comparePositionTo: () => -1 } },
-      permissions: { has: () => false },
-      guild,
-      timeout: vi.fn(async (ms: number) => calls.push(`timeout:${id}:${ms}`)),
-      kick: vi.fn(async () => calls.push(`kick:${id}`)),
-      ...over,
-    };
-    members.set(id, m);
-    return m;
-  };
-
-  const posted: { id: string; payload: unknown; edits: unknown[] }[] = [];
-  const channel = {
-    id: "200",
-    send: vi.fn(async (payload: unknown) => {
-      const msg = { id: `m${posted.length + 1}`, channelId: "200", payload, edits: [] as unknown[] };
-      posted.push(msg);
-      return msg;
-    }),
-    messages: {
-      fetch: vi.fn(async (id: string) => {
-        const msg = posted.find((p) => p.id === id);
-        if (!msg) throw new Error("Unknown Message");
-        return { edit: vi.fn(async (payload: unknown) => msg.edits.push(payload)) };
-      }),
-    },
-  };
-  const logs: string[] = [];
-  const logChannel = { id: "300", send: vi.fn(async (p: { content: string }) => logs.push(p.content)) };
-
-  const store = new Store(":memory:");
-  const engine = new Engine(store, config.policy, config.shadow, clock);
-  const bot = new Bot(config, store, engine, clock);
-  const g = guild as unknown as Guild;
-  const { policy, shadow } = config;
-  const actions = new Actions({ guild: g, store, policy, shadow, now: clock });
-  const court = new Court({
-    guild: g,
-    channel: channel as unknown as GuildTextBasedChannel,
-    logChannel: logChannel as unknown as GuildTextBasedChannel,
-    store,
-    engine,
-    actions,
-    policy,
-    shadow,
-    now: clock,
-  });
-  const drafts = new Drafts(clock);
-  bot.attach({
-    guild: g,
-    court,
-    actions,
-    drafts,
-    interactions: new Interactions({ config, guild: g, store, engine, court, drafts, now: clock }),
-    mentions: new MentionFiling(bot.client, drafts),
-    noContact: new NoContactGuard({ client: bot.client, store, court, guildName: "Test", shadow, now: clock }),
-  });
-
-  const emit = async (i: Record<string, unknown>) => {
-    const full = {
-      id: "i",
-      inGuild: () => true,
-      guildId: "100",
-      isChatInputCommand: () => false,
-      isUserContextMenuCommand: () => false,
-      isMessageContextMenuCommand: () => false,
-      isButton: () => false,
-      isModalSubmit: () => false,
-      isAutocomplete: () => false,
-      isRepliable: () => true,
-      deferred: false,
-      replied: false,
-      reply: vi.fn(async () => undefined),
-      deferReply: vi.fn(async () => undefined),
-      editReply: vi.fn(async () => undefined),
-      followUp: vi.fn(async () => undefined),
-      ...i,
-    };
-    bot.client.emit(Events.InteractionCreate, full as unknown as Interaction);
-    // Let the handler's awaits settle.
-    for (let n = 0; n < 4; n++) await new Promise((r) => setTimeout(r, 0));
-    return full;
-  };
-  const slash = (commandName: string, user: string, opts: Record<string, unknown>) =>
-    emit({
-      isChatInputCommand: () => true,
-      commandName,
-      user: { id: user },
-      options: {
-        getUser: (n: string) => ({ id: opts[n] }),
-        getString: (n: string) => (opts[n] as string) ?? null,
-        getBoolean: (n: string) => (opts[n] as boolean) ?? null,
-      },
-    });
-  const button = (customId: string, user: string) => emit({ isButton: () => true, customId, user: { id: user } });
-
-  return { bot, store, engine, addMember, members, calls, posted, logs, emit, slash, button, tick: () => bot.tick() };
-}
+import { DAY, START, time, world } from "./fake-discord.js";
 
 const ids = ["P", "T", ...Array.from({ length: 13 }, (_, i) => `V${i + 1}`)];
 let w: ReturnType<typeof world>;
 
 beforeEach(() => {
-  now = Date.UTC(2026, 2, 1, 12);
+  time.now = START;
   w = world();
   for (const id of ids) w.addMember(id);
 });
@@ -198,7 +39,7 @@ describe("Bot", () => {
     await w.button("vote:1:yes", "V3");
     expect(w.store.getCase(1)?.status).toBe("open");
 
-    now += 31 * 60_000;
+    time.now += 31 * 60_000;
     await w.tick();
     expect(w.store.getCase(1)?.status).toBe("passed");
     expect(w.calls).toEqual(["dm"]);
@@ -242,18 +83,18 @@ describe("Bot", () => {
       witnesses: [],
       requirement: { yes: 1, share: "majority", witnessYes: 0, closeOnThreshold: false },
       targetLevel: 4,
-      filedAt: now,
-      closesAt: now,
+      filedAt: time.now,
+      closesAt: time.now,
       shadow: false,
       appealOf: null,
     });
-    w.store.closeCase(1, "passed", now);
-    w.store.addStrike({ userId: "T", caseId: 1, level: 5, imposedAt: now, endsAt: now + DAY, shadow: false });
-    w.store.addBan({ userId: "T", caseId: 1, imposedAt: now, until: now + DAY, shadow: false });
-    w.store.schedule("unban", "T", 1, now + DAY);
+    w.store.closeCase(1, "passed", time.now);
+    w.store.addStrike({ userId: "T", caseId: 1, level: 5, imposedAt: time.now, endsAt: time.now + DAY, shadow: false });
+    w.store.addBan({ userId: "T", caseId: 1, imposedAt: time.now, until: time.now + DAY, shadow: false });
+    w.store.schedule("unban", "T", 1, time.now + DAY);
     await w.tick();
     expect(w.calls).toEqual([]);
-    now += DAY;
+    time.now += DAY;
     await w.tick();
     expect(w.calls).toEqual(["unban"]);
     expect(w.store.activeBan("T", false)).toBeNull();
