@@ -18,7 +18,6 @@ export interface CourtOptions {
   engine: Engine;
   actions: Actions;
   policy: Policy;
-  shadow: boolean;
   now?: () => number;
 }
 
@@ -30,7 +29,6 @@ export class Court {
   private readonly engine: Engine;
   private readonly actions: Actions;
   private readonly policy: Policy;
-  private readonly shadow: boolean;
   private readonly now: () => number;
 
   constructor(o: CourtOptions) {
@@ -41,7 +39,6 @@ export class Court {
     this.engine = o.engine;
     this.actions = o.actions;
     this.policy = o.policy;
-    this.shadow = o.shadow;
     this.now = o.now ?? Date.now;
   }
 
@@ -85,7 +82,7 @@ export class Court {
       const c = this.engine.liftDueBan(job.userId, job.caseId);
       if (!c) continue;
       const notes = await this.actions.applyAll([{ type: "unban", userId: job.userId }], c);
-      await this.log(unbanLogLine(job.caseId, job.userId, this.shadow, notes));
+      await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes));
     }
   }
 

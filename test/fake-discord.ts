@@ -163,7 +163,7 @@ export function world(opts: WorldOptions = {}) {
   const bot = new Bot(config, store, engine, clock);
   const g = guild as unknown as Guild;
   const { policy, shadow } = config;
-  const actions = new Actions({ guild: g, store, policy, shadow, now: clock });
+  const actions = new Actions({ guild: g, store, policy, now: clock });
   const court = new Court({
     guild: g,
     channel: channel as unknown as GuildTextBasedChannel,
@@ -172,7 +172,6 @@ export function world(opts: WorldOptions = {}) {
     engine,
     actions,
     policy,
-    shadow,
     now: clock,
   });
   const drafts = new Drafts(clock);

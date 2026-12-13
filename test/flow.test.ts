@@ -51,8 +51,8 @@ async function shutdown(w: World): Promise<void> {
 }
 
 /** A server of 15 members who have all been around for 100 days. */
-function server(): World {
-  const w = boot();
+function server(opts: { shadow?: boolean } = {}): World {
+  const w = boot(undefined, opts);
   for (const id of everyone) w.addMember(id);
   return w;
 }
@@ -371,6 +371,42 @@ describe("restarts", () => {
     before.discord.calls.length = 0;
     await after.join(T);
     expect(after.discord.calls).toEqual([`timeout:${T}:${60 * MIN}`]);
+  });
+});
+
+describe("switching between trial run and live", () => {
+  it("does not carry out a trial-run vote that was still open when the server went live", async () => {
+    const trial = server({ shadow: true });
+    await climb(trial, 4);
+    const id = await fileCase(trial, "ban-30d");
+    await vote(trial, id, voters.slice(0, 5));
+    await shutdown(trial);
+
+    // The owner sets "shadow": false and restarts, as the README says.
+    const live = boot(trial.discord, { boot: true, shadow: false });
+    await live.ready();
+    trial.discord.calls.length = 0;
+    await vote(live, id, voters.slice(5, 10));
+    expect(live.store.getCase(id)).toMatchObject({ status: "passed", shadow: true });
+    expect(live.discord.calls).toEqual(["dm"]);
+    expect(live.banned.has(T)).toBe(false);
+    expect(live.discord.logs.at(-1)).toContain(`Would ban <@${T}> for 30 days.`);
+  });
+
+  it("still lifts a live ban on time after the server goes back to a trial run", async () => {
+    const live = server();
+    await banFor30Days(live);
+    const bannedAt = time.now;
+    await shutdown(live);
+
+    const trial = boot(live.discord, { boot: true, shadow: true });
+    await trial.ready();
+    time.now = bannedAt + 30 * DAY;
+    await trial.tick();
+    expect(trial.discord.calls).toEqual(["dm", "ban", "unban"]);
+    expect(trial.banned.has(T)).toBe(false);
+    expect(trial.store.activeBan(T, false)).toBeNull();
+    expect(trial.discord.logs.at(-1)).toContain("lifted <@4242>'s ban");
   });
 });
 

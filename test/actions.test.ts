@@ -43,8 +43,7 @@ function fakeGuild(opts: { memberPresent?: boolean; dmFails?: boolean } = {}) {
   return { guild: guild as unknown as Guild, calls, member };
 }
 
-const actions = (guild: Guild, store = new Store(":memory:"), shadow = false) =>
-  new Actions({ guild, store, policy: P, shadow, now });
+const actions = (guild: Guild, store = new Store(":memory:")) => new Actions({ guild, store, policy: P, now });
 
 describe("Actions", () => {
   it("DMs first, then bans", async () => {
@@ -89,12 +88,13 @@ describe("Actions", () => {
     expect(timeout).toHaveBeenCalledWith(3_600_000, expect.stringContaining("case #3"));
   });
 
-  it("in a trial run it only DMs", async () => {
+  it("for a trial-run case it only DMs", async () => {
+    const trial = { ...c, shadow: true };
     const { guild, calls } = fakeGuild();
-    await actions(guild, new Store(":memory:"), true).apply({ type: "ban", userId: "T", days: null }, c);
+    await actions(guild).apply({ type: "ban", userId: "T", days: null }, trial);
     expect(calls).toEqual(["dm"]);
     const second = fakeGuild();
-    await actions(second.guild, new Store(":memory:"), true).apply({ type: "unban", userId: "T" }, c);
+    await actions(second.guild).apply({ type: "unban", userId: "T" }, trial);
     expect(second.calls).toEqual([]);
   });
 

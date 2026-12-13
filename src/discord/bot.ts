@@ -108,7 +108,7 @@ export class Bot {
     const logChannel = await this.textChannel(guild, this.config.logChannelId, "logChannelId");
     const { policy, shadow } = this.config;
 
-    const actions = new Actions({ guild, store: this.store, policy, shadow, now: this.now });
+    const actions = new Actions({ guild, store: this.store, policy, now: this.now });
     const court = new Court({
       guild,
       channel,
@@ -117,7 +117,6 @@ export class Bot {
       engine: this.engine,
       actions,
       policy,
-      shadow,
       now: this.now,
     });
     const drafts = new Drafts(this.now);

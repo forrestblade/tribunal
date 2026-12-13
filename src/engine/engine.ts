@@ -607,13 +607,18 @@ export class Engine {
 
   // Housekeeping ------------------------------------------------------------
 
-  /** A scheduled unban came due. Returns the case if the ban was still ours to lift. */
+  /**
+   * A scheduled unban came due. Returns the case if the ban was still ours to lift.
+   * The ban is looked up as it was imposed, live or trial run, whatever the bot runs as now.
+   */
   liftDueBan(userId: string, caseId: number): CaseRecord | null {
     return this.store.tx(() => {
-      const ban = this.store.activeBan(userId, this.shadow);
+      const c = this.store.getCase(caseId);
+      if (!c) return null;
+      const ban = this.store.activeBan(userId, c.shadow);
       if (!ban || ban.caseId !== caseId) return null;
-      this.store.liftBan(userId, this.shadow, this.now());
-      return this.store.getCase(caseId);
+      this.store.liftBan(userId, c.shadow, this.now());
+      return c;
     });
   }
 

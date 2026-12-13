@@ -54,7 +54,7 @@ Type `/help` in the server to check it answers.
 
 **Guardrails.** One open case per person per lane (cool-offs run alongside regular cases). After a failed vote the same punishment can't be proposed against the same person for 24 hours (30 minutes for cool-offs). More than 5 cases in an hour pauses filing for an hour. A case that couldn't pass with the voters available is refused with the reason. Every action carries the case number in Discord's audit log.
 
-**Trial run.** With `"shadow": true` in the config everything works, strikes and ladders included, but nothing is applied to anyone. Run that for a couple of weeks, read the log, adjust the numbers, then set it to `false`.
+**Trial run.** With `"shadow": true` in the config everything works, strikes and ladders included, but nothing is applied to anyone. Run that for a couple of weeks, read the log, adjust the numbers, then set it to `false`. Each case is carried out the way it was filed: a trial-run vote still open when you switch stays a trial run, and a live ban still lifts on time if you switch back.
 
 ## A case, start to finish
 
