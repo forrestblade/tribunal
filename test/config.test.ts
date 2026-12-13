@@ -1,5 +1,8 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { ConfigError, configPath, loadConfig, loadSettings, parseConfig } from "../src/config.js";
 import { DEFAULT_POLICY } from "../src/policy.js";
 
 const base = { applicationId: "1", guildId: "2", courtChannelId: "3", logChannelId: "4" };
@@ -46,5 +49,68 @@ describe("parseConfig", () => {
     const { readFileSync } = await import("node:fs");
     const raw = JSON.parse(readFileSync(new URL("../config.example.json", import.meta.url), "utf8"));
     expect(() => parseConfig(raw, { DISCORD_TOKEN: "t" })).not.toThrow();
+  });
+});
+
+describe("tokens", () => {
+  it("prefers DISCORD_TOKEN over the token in config.json", () => {
+    expect(parseConfig({ ...base, token: "file" }, { DISCORD_TOKEN: "env" }).token).toBe("env");
+  });
+
+  it("falls back to config.json when DISCORD_TOKEN is empty, as in a fresh /etc/tribunal/env", () => {
+    expect(parseConfig({ ...base, token: "file" }, { DISCORD_TOKEN: "" }).token).toBe("file");
+  });
+});
+
+describe("config errors", () => {
+  it("names the bad field in plain words", () => {
+    expect(() => parseConfig({ ...base, applicationId: "abc" }, { DISCORD_TOKEN: "t" })).toThrow(ConfigError);
+    expect(() => parseConfig({ ...base, applicationId: "abc" }, { DISCORD_TOKEN: "t" })).toThrow(/applicationId:/);
+    expect(() => parseConfig({ ...base, policy: { breaker: { pauseMinutes: 0 } } }, { DISCORD_TOKEN: "t" })).toThrow(
+      /policy\.breaker\.pauseMinutes:/,
+    );
+  });
+
+  it("allows at most 25 rules", () => {
+    const rules = Array.from({ length: 26 }, (_, i) => `rule ${i}`);
+    expect(() => parseConfig({ ...base, rules }, { DISCORD_TOKEN: "t" })).toThrow(/rules:/);
+  });
+
+  it("needs a cool-off step", () => {
+    const steps = DEFAULT_POLICY.memberSteps.slice(1);
+    const newcomer = DEFAULT_POLICY.newcomerSteps.slice(1);
+    expect(() =>
+      parseConfig({ ...base, policy: { memberSteps: steps, newcomerSteps: newcomer } }, { DISCORD_TOKEN: "t" }),
+    ).toThrow('"cooloff"');
+  });
+});
+
+describe("loading the file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tribunal-config-"));
+  const file = (name: string, text: string) => {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    return path;
+  };
+
+  it("reads ./config.json unless TRIBUNAL_CONFIG says otherwise", () => {
+    expect(configPath({})).toBe("config.json");
+    expect(configPath({ TRIBUNAL_CONFIG: "/etc/x.json" })).toBe("/etc/x.json");
+  });
+
+  it("says how to fix a missing file", () => {
+    expect(() => loadConfig(join(dir, "nope.json"))).toThrow("Copy config.example.json to config.json");
+  });
+
+  it("names the file when the JSON is broken or a value is wrong", () => {
+    const broken = file("broken.json", "{ nope");
+    expect(() => loadConfig(broken)).toThrow(`${broken} is not valid JSON`);
+    const bad = file("bad.json", JSON.stringify({ ...base, shadow: "yes" }));
+    expect(() => loadSettings(bad)).toThrow(`${bad}: invalid config`);
+  });
+
+  it("loads the settings without a token, for the invite link", () => {
+    const ok = file("ok.json", JSON.stringify(base));
+    expect(loadSettings(ok).guildId).toBe("2");
   });
 });

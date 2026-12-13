@@ -84,18 +84,46 @@ export const configSchema = z.object({
   policy: z.record(z.string(), z.unknown()).default({}),
 });
 
-export type Config = Omit<z.infer<typeof configSchema>, "policy" | "token"> & { policy: Policy; token: string };
+export type Settings = Omit<z.infer<typeof configSchema>, "policy" | "token"> & { policy: Policy };
+export type Config = Settings & { token: string };
 
-export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
-  const parsed = configSchema.parse(raw);
-  const policy: Policy = policySchema.parse(deepMerge(DEFAULT_POLICY, parsed.policy));
-  const stepIds = new Set([...policy.memberSteps, ...policy.newcomerSteps].map((s) => s.id));
-  if (!stepIds.has("cooloff")) throw new Error('policy needs a step with id "cooloff" on at least one track');
-  const token = env.DISCORD_TOKEN ?? parsed.token;
-  if (!token) throw new Error('set DISCORD_TOKEN in the environment or "token" in config.json');
-  return { ...parsed, token, policy };
+/** A config problem a person can fix: the message says what and where, with no stack trace needed. */
+export class ConfigError extends Error {
+  override name = "ConfigError";
 }
 
+function describe(error: z.ZodError, prefix: string): string {
+  const lines = error.issues.map((issue) => {
+    const where = [prefix, ...issue.path.map(String)].filter(Boolean).join(".");
+    return `  ${where || "(top level)"}: ${issue.message}`;
+  });
+  return lines.join("\n");
+}
+
+/** Everything in config.json except the token, validated, with the policy merged over the defaults. */
+export function parseSettings(raw: unknown): Settings {
+  return parse(raw).settings;
+}
+
+function parse(raw: unknown): { settings: Settings; fileToken: string | undefined } {
+  const top = configSchema.safeParse(raw);
+  if (!top.success) throw new ConfigError(`invalid config:\n${describe(top.error, "")}`);
+  const { token: fileToken, ...parsed } = top.data;
+  const merged = policySchema.safeParse(deepMerge(DEFAULT_POLICY, parsed.policy));
+  if (!merged.success) throw new ConfigError(`invalid policy:\n${describe(merged.error, "policy")}`);
+  const policy: Policy = merged.data;
+  const stepIds = new Set([...policy.memberSteps, ...policy.newcomerSteps].map((s) => s.id));
+  if (!stepIds.has("cooloff")) throw new ConfigError('policy needs a step with id "cooloff" on at least one track');
+  return { settings: { ...parsed, policy }, fileToken };
+}
+
+export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
+  const { settings, fileToken } = parse(raw);
+  // An empty DISCORD_TOKEN (as in a freshly installed /etc/tribunal/env) falls through to config.json.
+  const token = env.DISCORD_TOKEN || fileToken;
+  if (!token) throw new ConfigError('set DISCORD_TOKEN in the environment or "token" in config.json');
+  return { ...settings, token };
+}
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -110,12 +138,37 @@ export function deepMerge<T>(base: T, over: unknown): T {
   return out as T;
 }
 
-export function loadConfig(path = process.env.TRIBUNAL_CONFIG ?? "config.json"): Config {
+export const configPath = (env: NodeJS.ProcessEnv = process.env): string => env.TRIBUNAL_CONFIG ?? "config.json";
+
+/** Reads and JSON-parses the config file. Throws a ConfigError naming the file on any problem. */
+export function readConfigFile(path: string): unknown {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
   } catch {
-    throw new Error(`could not read ${path}. Copy config.example.json to config.json and fill it in.`);
+    throw new ConfigError(`could not read ${path}. Copy config.example.json to config.json and fill it in.`);
   }
-  return parseConfig(JSON.parse(text));
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new ConfigError(`${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+export function loadConfig(path = configPath()): Config {
+  return withPath(path, () => parseConfig(readConfigFile(path)));
+}
+
+/** Like loadConfig, without needing the token (for the invite link). */
+export function loadSettings(path = configPath()): Settings {
+  return withPath(path, () => parseSettings(readConfigFile(path)));
+}
+
+function withPath<T>(path: string, f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof ConfigError && e.message.startsWith("invalid")) throw new ConfigError(`${path}: ${e.message}`);
+    throw e;
+  }
 }
