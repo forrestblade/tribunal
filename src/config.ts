@@ -77,20 +77,37 @@ export const configSchema = z.object({
     .max(25)
     .default(["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]),
   databasePath: z.string().default("data/tribunal.db"),
-  /** Deep merged over the defaults in src/policy.ts. */
-  policy: policySchema.partial().default({}),
+  /**
+   * Deep merged over the defaults in src/policy.ts: nested objects merge key by
+   * key, arrays (the step lists) replace the default list. The result is validated whole.
+   */
+  policy: z.record(z.string(), z.unknown()).default({}),
 });
 
 export type Config = Omit<z.infer<typeof configSchema>, "policy" | "token"> & { policy: Policy; token: string };
 
 export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = configSchema.parse(raw);
-  const policy: Policy = policySchema.parse({ ...DEFAULT_POLICY, ...parsed.policy });
+  const policy: Policy = policySchema.parse(deepMerge(DEFAULT_POLICY, parsed.policy));
   const stepIds = new Set([...policy.memberSteps, ...policy.newcomerSteps].map((s) => s.id));
   if (!stepIds.has("cooloff")) throw new Error('policy needs a step with id "cooloff" on at least one track');
   const token = env.DISCORD_TOKEN ?? parsed.token;
   if (!token) throw new Error('set DISCORD_TOKEN in the environment or "token" in config.json');
   return { ...parsed, token, policy };
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Merge `over` into `base`: plain objects recursively, everything else (arrays included) replaced. */
+export function deepMerge<T>(base: T, over: unknown): T {
+  if (!isPlainObject(base) || !isPlainObject(over)) return (over === undefined ? base : over) as T;
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+    out[k] = deepMerge(out[k], v);
+  }
+  return out as T;
 }
 
 export function loadConfig(path = process.env.TRIBUNAL_CONFIG ?? "config.json"): Config {

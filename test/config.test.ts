@@ -19,6 +19,23 @@ describe("parseConfig", () => {
     expect(c.policy.memberSteps).toEqual(DEFAULT_POLICY.memberSteps);
   });
 
+  it("deep-merges nested policy objects and replaces step lists", () => {
+    const steps = DEFAULT_POLICY.memberSteps.slice(0, 2);
+    const c = parseConfig(
+      { ...base, policy: { breaker: { maxCasesPerHour: 3 }, appeal: { yes: 6 }, memberSteps: steps } },
+      { DISCORD_TOKEN: "t" },
+    );
+    expect(c.policy.breaker).toEqual({ ...DEFAULT_POLICY.breaker, maxCasesPerHour: 3 });
+    expect(c.policy.appeal).toEqual({ ...DEFAULT_POLICY.appeal, yes: 6 });
+    expect(c.policy.memberSteps).toEqual(steps);
+    expect(c.policy.newcomerSteps).toEqual(DEFAULT_POLICY.newcomerSteps);
+  });
+
+  it("validates the merged policy", () => {
+    expect(() => parseConfig({ ...base, policy: { breaker: { pauseMinutes: 0 } } }, { DISCORD_TOKEN: "t" })).toThrow();
+    expect(() => parseConfig({ ...base, policy: { memberSteps: [] } }, { DISCORD_TOKEN: "t" })).toThrow();
+  });
+
   it("rejects timeouts over 28 days and missing tokens", () => {
     const steps = [{ ...DEFAULT_POLICY.memberSteps[2]!, punishment: { type: "timeout", minutes: 29 * 24 * 60 } }];
     expect(() => parseConfig({ ...base, policy: { memberSteps: steps } }, { DISCORD_TOKEN: "t" })).toThrow();
