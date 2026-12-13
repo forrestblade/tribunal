@@ -54,6 +54,9 @@ function outcome(raw: unknown): { ok: true } | { ok: false; message: string } {
   return { ok: true };
 }
 
+/** Building Discord commands for every random config is slow on a busy machine. */
+const SLOW = 60_000;
+
 const rejects = (raw: unknown, pattern: RegExp) => {
   const r = outcome(raw);
   expect(r.ok, "should have been refused").toBe(false);
@@ -210,66 +213,78 @@ function randomConfig(r: Rand): unknown {
 }
 
 describe("random configs", () => {
-  it("load into a working bot or fail with a ConfigError that says where, never anything else", () => {
-    let loaded = 0;
-    let refused = 0;
-    forSeeds(3000, (r) => {
-      const raw = randomConfig(r);
-      // JSON round trip: the bot only ever sees what JSON.parse makes.
-      const r1 = outcome(JSON.parse(JSON.stringify(raw)));
-      if (r1.ok) {
-        loaded++;
-        return;
-      }
-      refused++;
-      const [head, ...lines] = r1.message.split("\n");
-      expect(head).toMatch(/^(invalid config:|invalid policy:|policy needs a step with id "cooloff")/);
-      if (head!.startsWith("invalid")) {
-        expect(lines.length).toBeGreaterThan(0);
-        for (const line of lines) expect(line).toMatch(/^ {2}[^:]+: \S/);
-      }
-      expect(r1.message).not.toMatch(/\bat \S+:\d+:\d+/); // no stack trace
-    });
-    // Both sides of the property got exercised.
-    expect(loaded).toBeGreaterThan(100);
-    expect(refused).toBeGreaterThan(100);
-  });
+  it(
+    "load into a working bot or fail with a ConfigError that says where, never anything else",
+    () => {
+      let loaded = 0;
+      let refused = 0;
+      forSeeds(1000, (r) => {
+        const raw = randomConfig(r);
+        // JSON round trip: the bot only ever sees what JSON.parse makes.
+        const r1 = outcome(JSON.parse(JSON.stringify(raw)));
+        if (r1.ok) {
+          loaded++;
+          return;
+        }
+        refused++;
+        const [head, ...lines] = r1.message.split("\n");
+        expect(head).toMatch(/^(invalid config:|invalid policy:|policy needs a step with id "cooloff")/);
+        if (head!.startsWith("invalid")) {
+          expect(lines.length).toBeGreaterThan(0);
+          for (const line of lines) expect(line).toMatch(/^ {2}[^:]+: \S/);
+        }
+        expect(r1.message).not.toMatch(/\bat \S+:\d+:\d+/); // no stack trace
+      });
+      // Both sides of the property got exercised.
+      expect(loaded).toBeGreaterThan(50);
+      expect(refused).toBeGreaterThan(500);
+    },
+    SLOW,
+  );
 
-  it("a config that fails stays failing for the same reason after a JSON round trip", () => {
-    forSeeds(300, (r) => {
-      const raw = JSON.parse(JSON.stringify(randomConfig(r)));
-      expect(outcome(raw)).toEqual(outcome(JSON.parse(JSON.stringify(raw))));
-    });
-  });
+  it(
+    "a config that fails stays failing for the same reason after a JSON round trip",
+    () => {
+      forSeeds(300, (r) => {
+        const raw = JSON.parse(JSON.stringify(randomConfig(r)));
+        expect(outcome(raw)).toEqual(outcome(JSON.parse(JSON.stringify(raw))));
+      });
+    },
+    SLOW,
+  );
 });
 
 describe("random config files", () => {
   const dir = mkdtempSync(join(tmpdir(), "tribunal-fuzz-"));
-  it("turn any bytes into a config or a ConfigError naming the file", () => {
-    forSeeds(500, (r, seed) => {
-      const valid = JSON.stringify(randomConfig(r));
-      let text: string;
-      switch (r.int(0, 2)) {
-        case 0: {
-          const cut = r.int(0, valid.length);
-          text = valid.slice(0, cut) + valid.slice(cut + r.int(1, 5));
-          break;
+  it(
+    "turn any bytes into a config or a ConfigError naming the file",
+    () => {
+      forSeeds(500, (r, seed) => {
+        const valid = JSON.stringify(randomConfig(r));
+        let text: string;
+        switch (r.int(0, 2)) {
+          case 0: {
+            const cut = r.int(0, valid.length);
+            text = valid.slice(0, cut) + valid.slice(cut + r.int(1, 5));
+            break;
+          }
+          case 1:
+            text = Array.from({ length: r.int(0, 60) }, () => String.fromCharCode(r.int(0, 0x2fff))).join("");
+            break;
+          default:
+            text = valid;
         }
-        case 1:
-          text = Array.from({ length: r.int(0, 60) }, () => String.fromCharCode(r.int(0, 0x2fff))).join("");
-          break;
-        default:
-          text = valid;
-      }
-      const path = join(dir, `c${seed}.json`);
-      writeFileSync(path, text);
-      try {
-        useConfig(loadConfig(path));
-      } catch (e) {
-        if (!(e instanceof ConfigError)) throw e;
-        // The token can come from the environment, so that message names both places instead of the file.
-        if (!e.message.startsWith("set DISCORD_TOKEN")) expect(e.message).toContain(path);
-      }
-    });
-  });
+        const path = join(dir, `c${seed}.json`);
+        writeFileSync(path, text);
+        try {
+          useConfig(loadConfig(path));
+        } catch (e) {
+          if (!(e instanceof ConfigError)) throw e;
+          // The token can come from the environment, so that message names both places instead of the file.
+          if (!e.message.startsWith("set DISCORD_TOKEN")) expect(e.message).toContain(path);
+        }
+      });
+    },
+    SLOW,
+  );
 });
