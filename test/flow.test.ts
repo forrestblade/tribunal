@@ -375,6 +375,43 @@ describe("restarts", () => {
     expect(again.discord.calls).toEqual(["dm", "ban"]);
   });
 
+  it("starts even when Discord refuses a card it owes from before a crash, and posts the others", async () => {
+    const before = server();
+    const members = [...before.members.values()].map(info);
+    const by = (id: string) => members.find((m) => m.id === id)!;
+    for (const [proposer, target] of [
+      ["P", T],
+      ["V1", "V2"],
+    ] as const) {
+      const r = before.engine.fileSanction({
+        proposer: by(proposer),
+        target: by(target),
+        stepId: "warn",
+        rule: null,
+        reason: "rude",
+        voice: false,
+        evidence: null,
+        members,
+      });
+      if (!r.ok) throw new Error(r.reason);
+    }
+    await shutdown(before);
+
+    const after = boot(before.discord, { boot: true });
+    const court = (await after.guild.channels.fetch("200")) as { send: Fn };
+    const send = court.send.getMockImplementation()!;
+    court.send.mockImplementationOnce(async () => Promise.reject(apiError(50035, "Invalid Form Body", 400)));
+    court.send.mockImplementation(send);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await after.ready();
+    expect(after.discord.posted).toHaveLength(1);
+    expect(after.store.getCase(2)!.messageId).toBe(after.discord.posted[0]!.id);
+    // The clock runs: the startup did not stop at the refused card.
+    time.now += 31 * MIN;
+    await after.tick();
+    expect(after.store.getCase(2)!.status).toBe("failed");
+  });
+
   it("posts the card for a case filed just before a crash, and the vote goes on from there", async () => {
     const before = server();
     // The case is in the database but the bot died before the card went out.

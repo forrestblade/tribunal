@@ -106,9 +106,15 @@ export class Court {
     }
   }
 
-  /** Re-post cards for cases that were filed but never posted (a crash in between). */
+  /**
+   * Re-post cards for cases that were filed but never posted (a crash in between). A card
+   * Discord refuses is logged and skipped, so one bad case cannot keep the bot from starting.
+   */
   async repostMissing(): Promise<void> {
-    for (const c of this.store.openCases()) if (!c.messageId) await this.open(c);
+    for (const c of this.store.openCases()) {
+      if (c.messageId) continue;
+      await this.open(c).catch((e) => logger.error(`could not post the card for case #${c.id}`, e));
+    }
   }
 
   link(c: CaseRecord): string {
