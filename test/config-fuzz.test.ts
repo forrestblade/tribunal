@@ -167,15 +167,18 @@ function randomStep(r: Rand, i: number): Step {
 function randomConfig(r: Rand): unknown {
   const c: Record<string, Json> = structuredClone(base);
   if (r.chance(0.3)) c.shadow = r.chance(0.5);
-  if (r.chance(0.5))
+  if (r.chance(0.5)) {
     c.rules = Array.from({ length: r.int(0, 30) }, () =>
       r.pick(["No spam", "Be kind", "", " ", `rule ${r.int(0, 50)}`]),
     );
+  }
   const policy: Record<string, Json> = {};
-  if (r.chance(0.5))
+  if (r.chance(0.5)) {
     policy.memberSteps = Array.from({ length: r.int(0, 30) }, (_, i) => randomStep(r, i)) as unknown as Json;
-  if (r.chance(0.3))
+  }
+  if (r.chance(0.3)) {
     policy.newcomerSteps = Array.from({ length: r.int(0, 6) }, (_, i) => randomStep(r, i)) as unknown as Json;
+  }
   if (r.chance(0.3)) policy.breaker = { maxCasesPerHour: r.int(-2, 10) };
   if (r.chance(0.3)) policy.noContact = { days: r.pick([1, 7, 3650, 3651, 0.5]) };
   if (r.chance(0.3)) policy.memberMinDays = r.int(0, 30);
@@ -197,8 +200,9 @@ function randomConfig(r: Rand): unknown {
       default: {
         const target = getAt(c, path);
         const obj = target && typeof target === "object" && !Array.isArray(target) ? target : parent;
-        if (!Array.isArray(obj))
+        if (!Array.isArray(obj)) {
           (obj as Record<string, unknown>)[r.pick(KEY_NAMES)] = structuredClone(r.pick(ODD_VALUES));
+        }
       }
     }
   }
