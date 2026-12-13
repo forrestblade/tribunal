@@ -151,6 +151,7 @@ Every script reads `./config.json`, or the file in `TRIBUNAL_CONFIG` (`TRIBUNAL_
 | An error about disallowed or privileged intents at start          | **Server Members Intent** is off in the Developer Portal (step 1.2).                                                           |
 | `Missing Access` from `npm run register`                          | The bot isn't in the server yet, or was invited without the `applications.commands` scope. Use the link from `npm run invite`. |
 | A case is refused with "can't act on them"                        | The person is the owner, an admin, or at or above the bot's role. Move the bot's role up.                                      |
+| `no database at data/tribunal.db yet; start the bot first`        | `npm run backup` copies the database `npm start` creates; there is nothing to copy before the first start.                     |
 
 ## Configuration
 
