@@ -5,9 +5,9 @@ import { DEFAULT_POLICY, type Policy } from "./policy.js";
 const share = z.enum(["majority", "two-thirds", "three-quarters"]);
 
 const punishment = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("cooloff"), minutes: z.number().int().positive() }),
-  z.object({ type: z.literal("warn") }),
-  z.object({
+  z.strictObject({ type: z.literal("cooloff"), minutes: z.number().int().positive() }),
+  z.strictObject({ type: z.literal("warn") }),
+  z.strictObject({
     type: z.literal("timeout"),
     minutes: z
       .number()
@@ -15,11 +15,11 @@ const punishment = z.discriminatedUnion("type", [
       .positive()
       .max(28 * 24 * 60),
   }),
-  z.object({ type: z.literal("kick") }),
-  z.object({ type: z.literal("ban"), days: z.number().int().positive().nullable() }),
+  z.strictObject({ type: z.literal("kick") }),
+  z.strictObject({ type: z.literal("ban"), days: z.number().int().positive().nullable() }),
 ]);
 
-const step = z.object({
+const step = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
   label: z.string().min(1).max(40),
   level: z.number().int().min(1).nullable(),
@@ -38,7 +38,7 @@ const step = z.object({
 
 const voteRule = { yes: z.number().int().min(1), share, windowMinutes: z.number().int().min(1) };
 
-export const policySchema = z.object({
+export const policySchema = z.strictObject({
   memberMinDays: z.number().min(0),
   strikeWindowDays: z.number().positive(),
   decayDays: z.number().positive(),
@@ -46,11 +46,15 @@ export const policySchema = z.object({
   retaliationLockHours: z.number().min(0),
   witnessWindowMinutes: z.number().positive(),
   voiceRetentionDays: z.number().positive(),
-  breaker: z.object({ maxCasesPerHour: z.number().int().positive(), pauseMinutes: z.number().int().positive() }),
+  breaker: z.strictObject({ maxCasesPerHour: z.number().int().positive(), pauseMinutes: z.number().int().positive() }),
   memberSteps: z.array(step).min(1),
   newcomerSteps: z.array(step).min(1),
-  noContact: z.object({ ...voteRule, days: z.number().positive(), retryAfterFailMinutes: z.number().int().min(0) }),
-  appeal: z.object({
+  noContact: z.strictObject({
+    ...voteRule,
+    days: z.number().positive(),
+    retryAfterFailMinutes: z.number().int().min(0),
+  }),
+  appeal: z.strictObject({
     ...voteRule,
     afterFractionOfBan: z.number().min(0).max(1),
     permanentAfterDays: z.number().min(0),
@@ -64,7 +68,7 @@ const discordId = z
   .regex(/^\d+$/, "must be a Discord id: digits only, from Copy ID with Developer Mode on")
   .refine((s) => !/^0+$/.test(s), "still the placeholder from config.example.json; paste the real id");
 
-export const configSchema = z.object({
+export const configSchema = z.strictObject({
   /** Bot token. Prefer the DISCORD_TOKEN environment variable; this is a fallback. */
   token: z.string().min(1).optional(),
   /** Application (client) id from the Developer Portal. */

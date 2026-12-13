@@ -73,6 +73,20 @@ describe("config errors", () => {
     );
   });
 
+  it("rejects unknown keys, so a typo is not silently ignored", () => {
+    expect(() => parseConfig({ ...base, shadw: false }, { DISCORD_TOKEN: "t" })).toThrow(/shadw/);
+    expect(() => parseConfig({ ...base, policy: { memberMinDay: 3 } }, { DISCORD_TOKEN: "t" })).toThrow(
+      /policy: Unrecognized key: "memberMinDay"/,
+    );
+    expect(() => parseConfig({ ...base, policy: { breaker: { maxCasesPerHr: 3 } } }, { DISCORD_TOKEN: "t" })).toThrow(
+      /policy\.breaker: Unrecognized key: "maxCasesPerHr"/,
+    );
+    const steps = [{ ...DEFAULT_POLICY.memberSteps[0]!, windowMinute: 5 }];
+    expect(() => parseConfig({ ...base, policy: { memberSteps: steps } }, { DISCORD_TOKEN: "t" })).toThrow(
+      /windowMinute/,
+    );
+  });
+
   it("allows at most 25 rules", () => {
     const rules = Array.from({ length: 26 }, (_, i) => `rule ${i}`);
     expect(() => parseConfig({ ...base, rules }, { DISCORD_TOKEN: "t" })).toThrow(/rules:/);
