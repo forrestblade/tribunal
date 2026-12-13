@@ -608,15 +608,21 @@ export class Engine {
   // Housekeeping ------------------------------------------------------------
 
   /**
-   * A scheduled unban came due. Returns the case if the ban was still ours to lift.
+   * The case behind a scheduled unban, if that ban is still active and ours to lift. Writes nothing.
    * The ban is looked up as it was imposed, live or trial run, whatever the bot runs as now.
    */
+  banToLift(userId: string, caseId: number): CaseRecord | null {
+    const c = this.store.getCase(caseId);
+    if (!c) return null;
+    const ban = this.store.activeBan(userId, c.shadow);
+    return ban && ban.caseId === caseId ? c : null;
+  }
+
+  /** A scheduled unban came due and Discord has lifted it. Returns the case if the ban was still ours to lift. */
   liftDueBan(userId: string, caseId: number): CaseRecord | null {
     return this.store.tx(() => {
-      const c = this.store.getCase(caseId);
+      const c = this.banToLift(userId, caseId);
       if (!c) return null;
-      const ban = this.store.activeBan(userId, c.shadow);
-      if (!ban || ban.caseId !== caseId) return null;
       this.store.liftBan(userId, c.shadow, this.now());
       return c;
     });

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DAY, START, time, world, type DiscordState } from "./fake-discord.js";
+import { DAY, START, apiError, time, world, type DiscordState } from "./fake-discord.js";
 
 const MIN = 60_000;
 const voters = Array.from({ length: 13 }, (_, i) => `V${i + 1}`);
@@ -224,6 +224,27 @@ describe("after the ban", () => {
     time.now = bannedAt + 30 * DAY;
     await w.tick();
     expect(w.discord.calls).toEqual(["dm", "ban", "unban"]);
+  });
+
+  it("tries the unban again when Discord fails it, instead of leaving the ban on for good", async () => {
+    const w = server();
+    const id = await banFor30Days(w);
+    const bannedAt = time.now;
+    w.guild.members.unban.mockRejectedValueOnce(apiError(0, "500 Internal Server Error", 500));
+
+    time.now = bannedAt + 30 * DAY;
+    await w.tick();
+    expect(w.banned.has(T)).toBe(true);
+    expect(w.discord.logs.at(-1)).toContain("Could not unban: 500 Internal Server Error");
+    expect(w.store.activeBan(T, false)).toMatchObject({ caseId: id });
+
+    time.now += 60 * MIN;
+    await w.tick();
+    expect(w.banned.has(T)).toBe(false);
+    expect(w.store.activeBan(T, false)).toBeNull();
+    expect(w.discord.logs.at(-1)).toBe(`Case #${id}: lifted <@${T}>'s ban, time served.`);
+    await w.tick();
+    expect(w.discord.calls.filter((c) => c === "unban")).toHaveLength(1);
   });
 
   it("follows a ban lifted by hand in Discord: no unban later, the strike ends then", async () => {

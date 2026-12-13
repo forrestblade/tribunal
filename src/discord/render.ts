@@ -182,6 +182,14 @@ export function unbanLogLine(caseId: number, userId: string, shadow: boolean, no
   return [`Case #${caseId}: ${verb} ${mention(userId)}'s ban, time served.`, ...notes].join(" ");
 }
 
+export function unbanRetryLogLine(caseId: number, userId: string, retryAt: number, notes: string[]): string {
+  return [
+    `Case #${caseId}: ${mention(userId)}'s ban is due to lift but Discord refused.`,
+    ...notes,
+    `Trying again ${when(retryAt, "R")}.`,
+  ].join(" ");
+}
+
 export function dmForEffect(e: Effect, c: CaseRecord, policy: Policy, guildName: string): string | null {
   const head = `In **${guildName}**, case #${c.id} passed${c.rule ? ` under the rule "${c.rule}"` : ""}. Reason given: ${clip(c.reason, 500)}`;
   switch (e.type) {

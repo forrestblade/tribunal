@@ -56,7 +56,7 @@ export class Actions {
       case "noContact":
         return [];
       case "unban":
-        return c.shadow ? [] : this.unban(e.userId, reason);
+        return (await this.liftBan(e.userId, c)).notes;
       case "warn":
       case "cooloff":
       case "timeout":
@@ -126,15 +126,20 @@ export class Actions {
     return [];
   }
 
-  private async unban(userId: string, reason: string): Promise<string[]> {
+  /**
+   * Lift a ban in Discord. `lifted` is false only when Discord refused and it is worth trying
+   * again; a ban that is already gone counts as lifted. Trial-run cases lift nothing.
+   */
+  async liftBan(userId: string, c: CaseRecord): Promise<{ lifted: boolean; notes: string[] }> {
+    if (c.shadow) return { lifted: true, notes: [] };
     try {
-      await this.guild.members.unban(userId, reason);
-      return [];
+      await this.guild.members.unban(userId, this.auditReason(c));
+      return { lifted: true, notes: [] };
     } catch (err) {
       if (err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownBan) {
-        return ["They were not banned in Discord any more."];
+        return { lifted: true, notes: ["They were not banned in Discord any more."] };
       }
-      return [`Could not unban: ${errorMessage(err)}`];
+      return { lifted: false, notes: [`Could not unban: ${errorMessage(err)}`] };
     }
   }
 

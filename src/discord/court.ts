@@ -8,7 +8,10 @@ import type { Policy } from "../policy.js";
 import type { Store } from "../store.js";
 import type { CaseRecord } from "../types.js";
 import type { Actions } from "./actions.js";
-import { caseLink, closedCard, logLine, openCard, unbanLogLine } from "./render.js";
+import { caseLink, closedCard, logLine, openCard, unbanLogLine, unbanRetryLogLine } from "./render.js";
+
+/** How long to wait before asking Discord again for an unban it refused. */
+const UNBAN_RETRY_MS = 60 * 60_000;
 
 export interface CourtOptions {
   guild: Guild;
@@ -79,10 +82,18 @@ export class Court {
     }
     for (const job of this.store.dueScheduled(this.now())) {
       if (!this.store.finishScheduled(job.id, this.now())) continue;
-      const c = this.engine.liftDueBan(job.userId, job.caseId);
+      const c = this.engine.banToLift(job.userId, job.caseId);
       if (!c) continue;
-      const notes = await this.actions.applyAll([{ type: "unban", userId: job.userId }], c);
-      await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes));
+      // Discord first: if it refuses, the ban stays on record and the unban is tried again later.
+      const { lifted, notes } = await this.actions.liftBan(job.userId, c);
+      if (lifted) {
+        this.engine.liftDueBan(job.userId, job.caseId);
+        await this.log(unbanLogLine(job.caseId, job.userId, c.shadow, notes));
+      } else {
+        const retryAt = this.now() + UNBAN_RETRY_MS;
+        this.store.schedule("unban", job.userId, job.caseId, retryAt);
+        await this.log(unbanRetryLogLine(job.caseId, job.userId, retryAt, notes));
+      }
     }
   }
 
