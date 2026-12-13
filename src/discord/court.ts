@@ -56,12 +56,18 @@ export class Court {
     return this.store.getCase(c.id) ?? { ...c, channelId: message.channelId, messageId: message.id };
   }
 
-  /** Re-render an open card after a vote or a statement. */
+  /**
+   * Re-render an open card after a vote or a statement. A card Discord will not edit is logged,
+   * not thrown: the vote or statement is saved, and the person should not be told otherwise.
+   */
   async refresh(caseId: number): Promise<void> {
     const c = this.store.getCase(caseId);
     if (!c?.messageId || c.status !== "open") return;
     const message = await this.channel.messages.fetch(c.messageId).catch(() => null);
-    if (message) await message.edit(openCard(c, this.policy, this.engine.tally(c), this.store.statements(c.id)));
+    if (!message) return;
+    await message
+      .edit(openCard(c, this.policy, this.engine.tally(c), this.store.statements(c.id)))
+      .catch((e) => logger.warn(`could not update the card for case #${c.id}`, e));
   }
 
   /** Apply what a settled case decided, replace its card with the result, and log it. */

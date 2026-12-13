@@ -114,7 +114,7 @@ describe("a vote that decides a case", () => {
     expect(w.discord.logs).toEqual([`Case #${id}: Warning passed 7-0. Warned <@${T}> by DM.`]);
   });
 
-  it.skip("does not tell the voter something went wrong when only the card edit failed", async () => {
+  it("does not tell the voter something went wrong when only the card edit failed", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
     const channel = await courtChannel(w);
