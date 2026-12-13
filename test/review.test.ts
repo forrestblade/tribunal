@@ -285,7 +285,7 @@ describe("an appeal's unban retried later", () => {
 });
 
 describe("shutting down", () => {
-  it.skip("waits for a case being carried out before it stops", async () => {
+  it("waits for a case being carried out before it stops", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
     await vote(w, id, voters.slice(0, 3));

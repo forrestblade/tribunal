@@ -26,6 +26,8 @@ import { fetchMembers } from "./members.js";
 
 const TICK_MS = 15_000;
 const PURGE_EVERY = 24 * 60 * 60_000;
+/** How long stop() waits for a tick in progress. Well inside systemd's default 90 s stop timeout. */
+const STOP_WAIT_MS = 20_000;
 
 /** The parts that exist once the client is connected and the guild is known. */
 interface Live {
@@ -42,7 +44,9 @@ export class Bot {
   readonly client: Client;
   private live: Live | null = null;
   private timer: NodeJS.Timeout | null = null;
-  private ticking = false;
+  /** The tick in progress, if any. */
+  private running: Promise<void> | null = null;
+  private stopping = false;
   private lastPurge = 0;
 
   constructor(
@@ -79,8 +83,20 @@ export class Bot {
     await this.client.login(this.config.token);
   }
 
+  /**
+   * Stop the clock, let a tick that is carrying out a case finish (up to STOP_WAIT_MS), then
+   * disconnect. Cutting it off between the Discord calls and the note that they were made would
+   * make the next start apply the punishment again.
+   */
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    if (this.running) {
+      let timer: NodeJS.Timeout | undefined;
+      const limit = new Promise<void>((r) => (timer = setTimeout(r, STOP_WAIT_MS).unref()));
+      await Promise.race([this.running, limit]);
+      clearTimeout(timer);
+    }
     await this.client.destroy();
   }
 
@@ -180,8 +196,17 @@ export class Bot {
   // The clock ---------------------------------------------------------------
 
   async tick(): Promise<void> {
-    if (!this.live || this.ticking) return;
-    this.ticking = true;
+    if (!this.live || this.running || this.stopping) return;
+    this.running = this.runTick();
+    try {
+      await this.running;
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private async runTick(): Promise<void> {
+    if (!this.live) return;
     try {
       await this.live.court.runDue();
       if (this.now() - this.lastPurge > PURGE_EVERY) {
@@ -191,8 +216,6 @@ export class Bot {
       this.live.drafts.sweep();
     } catch (e) {
       logger.error("tick failed", e);
-    } finally {
-      this.ticking = false;
     }
   }
 
