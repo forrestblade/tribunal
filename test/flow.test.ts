@@ -399,9 +399,7 @@ describe("restarts", () => {
 
     const after = boot(before.discord, { boot: true });
     const court = (await after.guild.channels.fetch("200")) as { send: Fn };
-    const send = court.send.getMockImplementation()!;
-    court.send.mockImplementationOnce(async () => Promise.reject(apiError(50035, "Invalid Form Body", 400)));
-    court.send.mockImplementation(send);
+    court.send.mockRejectedValueOnce(apiError(50035, "Invalid Form Body", 400));
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await after.ready();
     expect(after.discord.posted).toHaveLength(1);
