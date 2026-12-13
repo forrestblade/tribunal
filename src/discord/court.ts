@@ -74,7 +74,8 @@ export class Court {
 
   /** Apply what a settled case decided, replace its card with the result, and log it. */
   async settle(s: Settled): Promise<void> {
-    if (this.settling.has(s.case.id)) return;
+    // In flight here, or done already by whoever got to it first (a list taken before then is stale).
+    if (this.settling.has(s.case.id) || this.store.acted(s.case.id)) return;
     this.settling.add(s.case.id);
     try {
       await this.carryOut(s);

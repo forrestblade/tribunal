@@ -379,6 +379,11 @@ export class Store {
     this.run("UPDATE cases SET acted_at = ? WHERE id = ? AND acted_at IS NULL", at, id);
   }
 
+  /** Whether a closed case has been carried out in Discord. */
+  acted(id: number): boolean {
+    return num(this.get("SELECT acted_at FROM cases WHERE id = ?", id)?.acted_at) !== null;
+  }
+
   /** Closed cases whose outcome was never carried out, oldest first, with what they decided. */
   unacted(): { case: CaseRecord; effects: Effect[] }[] {
     return this.all("SELECT * FROM cases WHERE status != 'open' AND acted_at IS NULL ORDER BY closed_at, id").map(

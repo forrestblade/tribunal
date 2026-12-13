@@ -145,6 +145,19 @@ describe("a vote that decides a case", () => {
     expect(w.discord.logs).toHaveLength(1);
   });
 
+  it("does not carry out a case again from a stale list of cases still to carry out", async () => {
+    const w = server();
+    const id = await fileCase(w, "warn");
+    await vote(w, id, voters.slice(0, 6));
+    // The startup catch-up took its list before this vote; it reaches the case after the vote carried it out.
+    const r = w.engine.vote(id, "V7", "yes");
+    if (!r.ok || !r.value.settled) throw new Error("not settled");
+    await courtOf(w).settle(r.value.settled);
+    await courtOf(w).settle(r.value.settled);
+    expect(w.discord.calls).toEqual(["dm"]);
+    expect(w.discord.logs).toHaveLength(1);
+  });
+
   it.skip("still logs the result when the court card cannot be posted or edited", async () => {
     const w = server();
     const id = await fileCase(w, "warn");
