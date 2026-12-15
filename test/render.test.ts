@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { Engine, type Effect } from "../src/engine/engine.js";
 import { buildCommands } from "../src/discord/commands.js";
-import { closedCard, dmForEffect, effectText, helpText, logLine, openCard } from "../src/discord/render.js";
+import {
+  closedCard,
+  dmForEffect,
+  effectText,
+  helpText,
+  logLine,
+  openCard,
+  unbanLogLine,
+  unbanRetryLogLine,
+} from "../src/discord/render.js";
 import { DEFAULT_POLICY as P } from "../src/policy.js";
 import { Store } from "../src/store.js";
 import type { CaseRecord } from "../src/types.js";
@@ -222,5 +231,76 @@ describe("appeal wait in the ban DM and help", () => {
   it("says any time when bans can be appealed at once", () => {
     expect(dmForEffect(ban, caseOf(), at(0), "G")).toContain("/appeal at any time.");
     expect(helpText(at(0), [], false)).toContain("by any member at any time (");
+  });
+});
+
+describe("effect and unban texts", () => {
+  const until = now + 30 * 24 * 60 * 60_000;
+  const t = `<t:${until / 1000}:f>`;
+  const cases: [Effect, string, string][] = [
+    [
+      { type: "cooloff", userId: "T", minutes: 10 },
+      "Timed out <@T> for 10 minutes.",
+      "Would time out <@T> for 10 minutes.",
+    ],
+    [{ type: "warn", userId: "T" }, "Warned <@T> by DM.", "Would warn <@T> by DM."],
+    [{ type: "timeout", userId: "T", minutes: 60 }, "Timed out <@T> for 1h.", "Would time out <@T> for 1h."],
+    [{ type: "kick", userId: "T" }, "Kicked <@T>.", "Would kick <@T>."],
+    [{ type: "ban", userId: "T", days: 30 }, "Banned <@T> for 30 days.", "Would ban <@T> for 30 days."],
+    [{ type: "ban", userId: "T", days: null }, "Banned <@T> permanently.", "Would ban <@T> permanently."],
+    [{ type: "unban", userId: "T" }, "Unbanned <@T>.", "Would unban <@T>."],
+    [
+      { type: "staysBanned", userId: "T", caseId: 4, bans: [{ caseId: 4, until: null }] },
+      "<@T> stays banned under case #4.",
+      "<@T> would stay banned under case #4.",
+    ],
+    [
+      { type: "noContact", aId: "A", bId: "B", until },
+      `Put <@A> and <@B> under a no-contact order until ${t}.`,
+      `Would put <@A> and <@B> under a no-contact order until ${t}.`,
+    ],
+  ];
+  it.each(cases)("says what was done and what a trial run would do: %o", (e, live, trial) => {
+    expect(effectText(e, false)).toBe(live);
+    expect(effectText(e, true)).toBe(trial);
+  });
+
+  it("logs an unban as time served or as the appeal decided, live or trial run", () => {
+    expect(unbanLogLine(7, "T", false, [])).toBe("Case #7: lifted <@T>'s ban, time served.");
+    expect(unbanLogLine(7, "T", true, ["Note."], true)).toBe(
+      "Case #7: would have lifted <@T>'s ban, as the appeal decided. Note.",
+    );
+  });
+
+  it("logs a refused unban with the retry time", () => {
+    expect(unbanRetryLogLine(7, "T", until, ["Could not unban: x."])).toBe(
+      `Case #7: <@T>'s ban is due to lift but Discord refused. Could not unban: x. Trying again <t:${until / 1000}:R>.`,
+    );
+  });
+
+  it("DMs each punishment with its case, rule and reason, and nothing for the rest", () => {
+    const c = caseOf();
+    const head = `In **G**, case #7 passed under the rule "No spam". Reason given: posted the same link nine times\n\n`;
+    const dm = (e: Effect, over: Partial<CaseRecord> = {}) => dmForEffect(e, { ...c, ...over }, P, "G");
+    expect(dm({ type: "warn", userId: "T" })).toBe(
+      `${head}This is a warning. It counts as a strike for ${P.strikeWindowDays} days; strikes fade one level every ${P.decayDays} clean days.`,
+    );
+    expect(dm({ type: "cooloff", userId: "T", minutes: 10 })).toBe(
+      `${head}You're timed out for 10 minutes to cool off. This is not a strike.`,
+    );
+    expect(dm({ type: "timeout", userId: "T", minutes: 60 })).toBe(`${head}You're timed out for 1h.`);
+    expect(dm({ type: "kick", userId: "T" })).toBe(
+      `${head}You've been removed from the server. You can rejoin with an invite.`,
+    );
+    expect(dm({ type: "ban", userId: "T", days: 30 })).toBe(
+      `${head}You're banned for 30 days. Any member can propose lifting it with /appeal once half the time has passed.`,
+    );
+    expect(dm({ type: "ban", userId: "T", days: null })).toBe(
+      `${head}You're banned permanently. Any member can propose lifting it with /appeal after ${P.appeal.permanentAfterDays} days.`,
+    );
+    expect(dm({ type: "warn", userId: "T" }, { rule: null })).toContain("case #7 passed. Reason given:");
+    expect(dm({ type: "unban", userId: "T" })).toBeNull();
+    expect(dm({ type: "staysBanned", userId: "T", caseId: 1 })).toBeNull();
+    expect(dm({ type: "noContact", aId: "A", bId: "B", until })).toBeNull();
   });
 });
