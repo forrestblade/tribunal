@@ -24,8 +24,8 @@ const replyText = (f: unknown) => {
 
 // Each test here runs the whole bot on a database file through many cases, about 0.2 to 1 s
 // alone. In a full parallel run on a loaded machine the ladder took 6 s once, past vitest's
-// default 5 s, so the file gets more room; a test that hangs still fails.
-vi.setConfig({ testTimeout: 30_000 });
+// default 5 s, so the file gets more room (15 s, about twice the worst seen); a test that hangs still fails.
+vi.setConfig({ testTimeout: 15_000 });
 
 let dir: string;
 let worlds: World[];
