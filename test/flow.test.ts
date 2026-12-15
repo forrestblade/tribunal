@@ -299,9 +299,15 @@ describe("after the ban", () => {
     await w.tick();
     expect(w.banned.has(T)).toBe(true);
     expect(w.discord.logs.at(-1)).toContain("Could not unban: 500 Internal Server Error");
+    expect(w.discord.logs.at(-1)).toContain(`Trying again <t:${Math.floor((time.now + 60 * MIN) / 1000)}:R>.`);
     expect(w.store.activeBan(T, false)).toMatchObject({ caseId: id });
+    const unbanCalls = () => w.guild.members.unban.mock.calls.length;
+    const asked = unbanCalls();
+    time.now += 59 * MIN;
+    await w.tick();
+    expect(unbanCalls()).toBe(asked);
 
-    time.now += 60 * MIN;
+    time.now += MIN;
     await w.tick();
     expect(w.banned.has(T)).toBe(false);
     expect(w.store.activeBan(T, false)).toBeNull();
