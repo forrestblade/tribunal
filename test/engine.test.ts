@@ -713,8 +713,12 @@ describe("housekeeping", () => {
     const closedAt = store.getCase(failed.id)!.closedAt!;
     now += DAY;
     const unrelated = expectOk(file("warn", { proposer: by("V11"), target: by("V12") }));
-    now = unrelated.closesAt;
+    banOf("V1", null, "V2", "V3");
+    now += 30 * DAY;
+    const othersAppeal = expectOk(appeal("V1", "V4"));
+    now = Math.max(unrelated.closesAt, othersAppeal.closesAt);
     engine.closeDue();
+    expect(store.getCase(othersAppeal.id)?.status).toBe("failed");
     now = closedAt + 30 * DAY - 1;
     banOf("T", now + 30 * DAY, "V8", "V9");
     const early = appeal();
@@ -771,6 +775,27 @@ describe("housekeeping", () => {
     expect(engine.otherBan("T", store.getCase(c.id)!)).toBeNull();
     const second = banOf("T", null, "V10", "V11");
     expect(engine.otherBan("T", store.getCase(c.id)!)?.caseId).toBe(second.id);
+  });
+
+  it("refuses a no-contact case about someone who is the other party of an open one", () => {
+    const first = expectOk(
+      engine.fileNoContact({ proposer: by("V1"), a: by("P"), b: by("T"), reason: "feud", members }),
+    );
+    expectNo(
+      engine.fileNoContact({ proposer: by("V2"), a: by("T"), b: by("V5"), reason: "another", members }),
+      `There's already an open case about them (case #${first.id})`,
+    );
+  });
+
+  it("leaves other people's bans and strikes alone when a ban is lifted by hand", () => {
+    banT();
+    const other = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addStrike({ userId: "V1", caseId: other.id, level: 6, imposedAt: now, endsAt: null, shadow: false });
+    store.addBan({ userId: "V1", caseId: other.id, imposedAt: now, until: null, shadow: false });
+    now += DAY;
+    engine.banLiftedElsewhere("T");
+    expect(store.activeBans(false).map((b) => b.userId)).toEqual(["V1"]);
+    expect(store.strikes("V1", false)[0]?.endsAt).toBeNull();
   });
 
   it("says whether an unacted case passed", () => {

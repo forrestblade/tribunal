@@ -306,6 +306,7 @@ describe("after the ban", () => {
     time.now += 59 * MIN;
     await w.tick();
     expect(unbanCalls()).toBe(asked);
+    expect(w.store.dueScheduled(time.now + MIN)).toMatchObject([{ kind: "unban", userId: T, caseId: id }]);
 
     time.now += MIN;
     await w.tick();
