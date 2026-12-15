@@ -196,7 +196,11 @@ export class Interactions {
           cutoff.then(() => ban.userId),
         ]);
         const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
-        return { name: `${name} (case #${ban.caseId}, ${until})`, value: ban.userId };
+        const others =
+          ban.others === 0
+            ? ""
+            : `; ${ban.others} more ban${ban.others === 1 ? "" : "s"} stay${ban.others === 1 ? "s" : ""}`;
+        return { name: `${name} (case #${ban.caseId}, ${until}${others})`, value: ban.userId };
       }),
     ).finally(() => clearTimeout(timer));
     const choices = labelled

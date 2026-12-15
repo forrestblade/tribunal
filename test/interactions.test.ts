@@ -110,6 +110,21 @@ describe("slash commands", () => {
     expect(w.store.getCase(2)).toMatchObject({ kind: "appeal", targetId: "777", appealOf: 1 });
   });
 
+  it("/appeal autocomplete lists a person with two bans once, naming the ban an appeal would lift", async () => {
+    bannedUser("777", 20);
+    w.store.insertCase({ ...w.store.getCase(1)!, filedAt: time.now - 2 * DAY, closesAt: time.now - 2 * DAY });
+    w.store.closeCase(2, "passed", time.now - 2 * DAY);
+    w.store.addBan({ userId: "777", caseId: 2, imposedAt: time.now - 2 * DAY, until: null, shadow: false });
+    const respond = vi.fn(async () => undefined);
+    await w.emit({
+      isAutocomplete: () => true,
+      commandName: "appeal",
+      options: { getFocused: () => "" },
+      respond,
+    });
+    expect(firstArg(respond)).toEqual([{ name: "user-777 (case #2, permanent; 1 more ban stays)", value: "777" }]);
+  });
+
   it("/appeal autocomplete answers within Discord's 3 s, with the id where a name is slow", async () => {
     bannedUser("777", 16);
     w.guild.client.users.fetch.mockImplementation(() => new Promise(() => undefined));

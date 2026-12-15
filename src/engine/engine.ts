@@ -172,9 +172,18 @@ export class Engine {
     };
   }
 
-  /** Banned users an appeal could be filed for, newest first. */
-  appealable(): { userId: string; caseId: number; until: number | null }[] {
-    return this.store.activeBans(this.shadow).map((b) => ({ userId: b.userId, caseId: b.caseId, until: b.until }));
+  /**
+   * Banned users an appeal could be filed for, newest ban first, one entry per person. The case
+   * is the person's newest ban, the one fileAppeal picks; `others` counts the bans that would stand.
+   */
+  appealable(): { userId: string; caseId: number; until: number | null; others: number }[] {
+    const byUser = new Map<string, { userId: string; caseId: number; until: number | null; others: number }>();
+    for (const b of this.store.activeBans(this.shadow)) {
+      const seen = byUser.get(b.userId);
+      if (seen) seen.others++;
+      else byUser.set(b.userId, { userId: b.userId, caseId: b.caseId, until: b.until, others: 0 });
+    }
+    return [...byUser.values()];
   }
 
   private isTimedOut(m: MemberInfo): boolean {

@@ -524,12 +524,24 @@ describe("housekeeping", () => {
     expect(store.activeBans(false).map((b) => b.caseId)).toEqual([newer.id]);
     expect(store.dueScheduled(now + 100 * DAY).map((x) => x.caseId)).toEqual([newer.id]);
     expect(store.strikes("T", false).find((x) => x.caseId === old.id)).toBeUndefined();
-    expect(engine.appealable()).toEqual([{ userId: "T", caseId: newer.id, until }]);
+    expect(engine.appealable()).toEqual([{ userId: "T", caseId: newer.id, until, others: 0 }]);
   });
 
   it("lists banned members for appeals", () => {
     const c = banT();
-    expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY }]);
+    expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY, others: 0 }]);
+  });
+
+  it("lists a person with two bans once, with the newest ban, the one an appeal is filed against", () => {
+    const old = banT();
+    now += DAY;
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until: now + 30 * DAY, shadow: false });
+    expect(engine.appealable()).toEqual([{ userId: "T", caseId: newer.id, until: now + 30 * DAY, others: 1 }]);
+    now += 15 * DAY;
+    const a = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
+    expect(a.appealOf).toBe(newer.id);
+    expect(a.appealOf).not.toBe(old.id);
   });
 
   it("reports the breaker pause and its end", () => {
