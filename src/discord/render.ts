@@ -123,6 +123,11 @@ export function effectText(e: Effect, shadow: boolean): string {
       }
       case "unban":
         return [`Unbanned ${mention(e.userId)}`, `Would unban ${mention(e.userId)}`];
+      case "staysBanned":
+        return [
+          `${mention(e.userId)} stays banned under case #${e.caseId}`,
+          `${mention(e.userId)} would stay banned under case #${e.caseId}`,
+        ];
       case "noContact":
         return [
           `Put ${mention(e.aId)} and ${mention(e.bId)} under a no-contact order until ${when(e.until)}`,
@@ -210,6 +215,7 @@ export function dmForEffect(e: Effect, c: CaseRecord, policy: Policy, guildName:
       return `${head}\n\nYou're banned ${e.days === null ? "permanently" : `for ${e.days} days`}. ${appeal}`;
     }
     case "unban":
+    case "staysBanned":
     case "noContact":
       return null;
   }

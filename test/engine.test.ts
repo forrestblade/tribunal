@@ -509,7 +509,7 @@ describe("housekeeping", () => {
     expect(store.dueScheduled(now + 100 * DAY).map((x) => x.caseId)).toEqual([newer.id]);
   });
 
-  it("lifts an appealed ban that is still on, but sends no unban while a newer ban stands", () => {
+  it("lifts an appealed ban that is still on, and says which ban keeps them out instead of unbanning", () => {
     const old = banT();
     now += 15 * DAY;
     const a = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
@@ -520,7 +520,7 @@ describe("housekeeping", () => {
     store.schedule("unban", "T", newer.id, until);
     now = a.closesAt;
     const [s] = engine.closeDue().filter((x) => x.case.id === a.id);
-    expect(s?.effects).toEqual([]);
+    expect(s?.effects).toEqual([{ type: "staysBanned", userId: "T", caseId: newer.id }]);
     expect(store.activeBans(false).map((b) => b.caseId)).toEqual([newer.id]);
     expect(store.dueScheduled(now + 100 * DAY).map((x) => x.caseId)).toEqual([newer.id]);
     expect(store.strikes("T", false).find((x) => x.caseId === old.id)).toBeUndefined();

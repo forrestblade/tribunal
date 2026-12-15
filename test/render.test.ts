@@ -133,6 +133,12 @@ describe("closedCard and logLine", () => {
     expect(effectText({ type: "ban", userId: "T", days: 30 }, false)).toBe("Banned <@T> for 30 days.");
     expect(effectText({ type: "cooloff", userId: "T", minutes: 10 }, true)).toBe("Would time out <@T> for 10 minutes.");
   });
+
+  it("says who stays banned, and under which case, when an appeal passes but another ban stands", () => {
+    const e = { type: "staysBanned", userId: "T", caseId: 4 } as const;
+    expect(effectText(e, false)).toBe("<@T> stays banned under case #4.");
+    expect(effectText(e, true)).toBe("<@T> would stay banned under case #4.");
+  });
 });
 
 describe("helpText and commands", () => {

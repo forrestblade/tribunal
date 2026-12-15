@@ -13,7 +13,7 @@ const MIN = 60_000;
 export const UNBAN_RETRY_MS = 60 * MIN;
 
 /** Effects aimed at one person that the bot carries out directly. */
-type Punishment = Exclude<Effect, { type: "noContact" | "unban" }>;
+type Punishment = Exclude<Effect, { type: "noContact" | "unban" | "staysBanned" }>;
 
 export interface ActionsOptions {
   guild: Guild;
@@ -57,6 +57,7 @@ export class Actions {
     const reason = this.auditReason(c);
     switch (e.type) {
       case "noContact":
+      case "staysBanned":
         return [];
       case "unban": {
         // The appeal has already lifted the ban on record; if Discord refuses, the clock asks again.

@@ -42,6 +42,8 @@ export type Effect =
   | { type: "kick"; userId: string }
   | { type: "ban"; userId: string; days: number | null }
   | { type: "unban"; userId: string }
+  /** An appeal passed but another ban, from case `caseId`, keeps the person out. Nothing to do in Discord. */
+  | { type: "staysBanned"; userId: string; caseId: number }
   | { type: "noContact"; aId: string; bId: string; until: number };
 
 export interface Settled {
@@ -582,12 +584,13 @@ export class Engine {
       case "appeal": {
         if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
         // Lift only the ban that was appealed, if it is still on. Any other ban the person has
-        // stands, and while one does Discord keeps them banned.
+        // stands, and while one does Discord keeps them banned; the result says which one.
         const appealed = c.appealOf === null ? null : this.store.activeBanOf(c.appealOf);
         if (!appealed || appealed.shadow !== c.shadow) return [];
         this.store.liftBan(appealed.caseId, now);
         this.store.cancelScheduledOf("unban", appealed.caseId, now);
-        if (this.store.activeBan(c.targetId, c.shadow)) return [];
+        const other = this.store.activeBan(c.targetId, c.shadow);
+        if (other) return [{ type: "staysBanned", userId: c.targetId, caseId: other.caseId }];
         return [{ type: "unban", userId: c.targetId }];
       }
       case "sanction":

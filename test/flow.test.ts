@@ -15,6 +15,7 @@ const T = "4242";
 const everyone = ["P", T, ...voters];
 
 type World = ReturnType<typeof world>;
+type Embedded = { embeds: { toJSON: () => { fields: { name: string; value: string }[] } }[] };
 type Fn = ReturnType<typeof vi.fn>;
 const replyText = (f: unknown) => {
   const a = (f as Fn).mock.calls[0]?.[0] as string | { content?: string } | undefined;
@@ -319,6 +320,11 @@ describe("after the ban", () => {
     expect(w.banned.has(T)).toBe(true);
     expect(w.store.activeBan(T, false)).toMatchObject({ caseId: permanent });
     expect(rows(w, "bans").find((b) => b.case_id === newer)).toMatchObject({ lifted_at: time.now });
+    const stays = `<@${T}> stays banned under case #${permanent}.`;
+    expect(w.discord.logs.at(-1)).toContain(stays);
+    const card = w.discord.posted.find((p) => p.id === w.store.getCase(appealId)!.messageId)!;
+    const embed = (card.edits.at(-1) as Embedded).embeds[0]!.toJSON();
+    expect(embed.fields.find((f) => f.name === "Action")?.value).toBe(stays);
 
     time.now = bannedAt + 31 * DAY;
     await w.tick();
