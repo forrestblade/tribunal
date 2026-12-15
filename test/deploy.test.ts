@@ -33,6 +33,13 @@ describe("deploy/install.sh", () => {
     expect(text).not.toMatch(/\$\(node |command -v node/);
   });
 
+  it("prints first-run commands that run the service's Node too", () => {
+    const hints = /cat <<EOF\n\nFirst install done[\s\S]*?\nEOF\n/.exec(text)![0];
+    expect(hints).toContain("$NODE_BIN dist/invite.js");
+    expect(hints).toContain("$NODE_BIN --disable-warning=ExperimentalWarning dist/register.js");
+    expect(hints).not.toMatch(/ node /);
+  });
+
   it("node_ok compares major and minor against NODE_MIN", () => {
     const fn = /^node_ok\(\) \{\n[\s\S]*?\n\}$/m.exec(text)![0];
     const ok = (min: string, bin = process.execPath) => {

@@ -87,8 +87,8 @@ if [ "$first_run" -eq 1 ]; then
 First install done. Now:
   1. Put the bot token in $ENV_FILE:  sudo nano $ENV_FILE
   2. Fill in the ids and rules:       sudo -u tribunal nano $APP_DIR/config.json
-  3. Print the invite link, open it:  cd $APP_DIR && sudo -u tribunal node dist/invite.js
-  4. Register the slash commands:     cd $APP_DIR && sudo -u tribunal env "\$(sudo grep '^DISCORD_TOKEN=' $ENV_FILE)" node --disable-warning=ExperimentalWarning dist/register.js
+  3. Print the invite link, open it:  cd $APP_DIR && sudo -u tribunal $NODE_BIN dist/invite.js
+  4. Register the slash commands:     cd $APP_DIR && sudo -u tribunal env "\$(sudo grep '^DISCORD_TOKEN=' $ENV_FILE)" $NODE_BIN --disable-warning=ExperimentalWarning dist/register.js
   5. Start it:                        sudo systemctl enable --now tribunal tribunal-backup.timer
   6. Watch it:                        sudo journalctl -u tribunal -f
 EOF
