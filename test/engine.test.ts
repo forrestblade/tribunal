@@ -551,6 +551,28 @@ describe("housekeeping", () => {
     expect(!r.ok && r.reason).toContain(`case #${c.id}`);
   });
 
+  it("says when an older ban could be appealed already but the newest one can't yet", () => {
+    const old = banT();
+    now += 20 * DAY;
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until: now + 30 * DAY, shadow: false });
+    const r = engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members });
+    expect(r.ok).toBe(false);
+    const reason = r.ok ? "" : r.reason;
+    expect(reason).toContain(`The ban from case #${newer.id} can be appealed from`);
+    expect(reason).toContain(`The older ban from case #${old.id} could be appealed already`);
+    expect(reason).toContain("an appeal is always about the newest ban");
+  });
+
+  it("does not mention older bans that can't be appealed yet either", () => {
+    banT();
+    now += DAY;
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until: now + 30 * DAY, shadow: false });
+    const r = engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members });
+    expect(r.ok ? "" : r.reason).not.toContain("older ban");
+  });
+
   it("reports the breaker pause and its end", () => {
     expect(engine.breakerPausedUntil()).toBeNull();
     for (let i = 1; i <= 6; i++) file("warn", { target: by(`V${i}`), proposer: by(`V${i + 6}`) });

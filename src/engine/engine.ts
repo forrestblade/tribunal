@@ -450,12 +450,19 @@ export class Engine {
 
       const ban = this.store.activeBan(userId, this.shadow);
       if (!ban) return refuse("That person doesn't have an active ban from the bot.");
-      const eligibleAt =
-        ban.until === null
-          ? ban.imposedAt + rule.permanentAfterDays * DAY
-          : ban.imposedAt + (ban.until - ban.imposedAt) * rule.afterFractionOfBan;
+      const eligibleAt = this.appealableFrom(ban);
       if (this.now() < eligibleAt) {
-        return refuse(`The ban from case #${ban.caseId} can be appealed from ${when(eligibleAt)}.`);
+        // An older ban past its own date can't be appealed ahead of the newest; say so, or the
+        // refusal reads as if no ban of theirs could be appealed.
+        const ready = this.store
+          .activeBans(this.shadow)
+          .filter((b) => b.userId === userId && b.caseId !== ban.caseId && this.now() >= this.appealableFrom(b))
+          .map((b) => `#${b.caseId}`);
+        const which = ready.length === 1 ? `ban from case ${ready[0]}` : `bans from cases ${ready.join(", ")}`;
+        const older = ready.length
+          ? ` The older ${which} could be appealed already, but an appeal is always about the newest ban, so ${ready.length === 1 ? "it comes" : "they come"} after that one.`
+          : "";
+        return refuse(`The ban from case #${ban.caseId} can be appealed from ${when(eligibleAt)}.${older}`);
       }
 
       const problem =
@@ -480,6 +487,14 @@ export class Engine {
         input.members,
       );
     });
+  }
+
+  /** When a ban becomes appealable: after a share of a timed ban, or a set number of days for a permanent one. */
+  private appealableFrom(ban: BanRecord): number {
+    const rule = this.policy.appeal;
+    return ban.until === null
+      ? ban.imposedAt + rule.permanentAfterDays * DAY
+      : ban.imposedAt + (ban.until - ban.imposedAt) * rule.afterFractionOfBan;
   }
 
   private witnesses(targetId: string): string[] {
