@@ -712,14 +712,17 @@ export class Engine {
     });
   }
 
-  /** A ban was lifted outside the bot, for example by hand in Discord. Only live bans are affected. */
+  /**
+   * A ban was lifted outside the bot, for example by hand in Discord. Only live bans are affected.
+   * Discord has one ban per person, so every live ban on record goes, and with it each ban's strike.
+   */
   banLiftedElsewhere(userId: string): void {
     this.store.tx(() => {
-      const ban = this.store.activeBan(userId, false);
-      if (!ban) return;
+      const bans = this.store.activeBans(false).filter((b) => b.userId === userId);
+      if (!bans.length) return;
       this.store.liftBans(userId, false, this.now());
       this.store.cancelScheduled("unban", userId, false, this.now());
-      this.store.endStrike(ban.caseId, this.now());
+      for (const b of bans) this.store.endStrike(b.caseId, this.now());
     });
   }
 

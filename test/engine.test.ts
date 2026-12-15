@@ -426,6 +426,26 @@ describe("housekeeping", () => {
     expect(engine.appealable()).toEqual([]);
   });
 
+  it("ends the strike of every ban it lifts when bans are lifted by hand, older permanent ones too", () => {
+    const old = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addStrike({ userId: "T", caseId: old.id, level: 6, imposedAt: now, endsAt: null, shadow: false });
+    store.addBan({ userId: "T", caseId: old.id, imposedAt: now, until: null, shadow: false });
+    now += DAY;
+    const newer = banT();
+    now += DAY;
+    engine.banLiftedElsewhere("T");
+    expect(store.activeBans(false)).toEqual([]);
+    const ends = store.strikes("T", false).map((s) => [s.caseId, s.endsAt]);
+    expect(ends).toEqual(
+      expect.arrayContaining([
+        [old.id, now],
+        [newer.id, now],
+      ]),
+    );
+    now += 400 * DAY;
+    expect(engine.level("T")).toBe(0);
+  });
+
   it("leaves trial-run bans alone when a live ban is lifted", () => {
     banT(true);
     const live = new Engine(store, DEFAULT_POLICY, false, () => now);
