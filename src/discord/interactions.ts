@@ -33,6 +33,8 @@ async function tell(i: RepliableInteraction, content: string): Promise<void> {
   await i.reply({ content, ...EPHEMERAL });
 }
 const AUTOCOMPLETE_MAX = 25;
+/** Discord drops an autocomplete answer after 3 s; names not fetched by then show as ids. */
+const AUTOCOMPLETE_WAIT_MS = 2_000;
 
 type FilingInteraction = ChatInputCommandInteraction | ModalSubmitInteraction;
 type FormOpener = UserContextMenuCommandInteraction | MessageContextMenuCommandInteraction | ButtonInteraction;
@@ -179,18 +181,24 @@ export class Interactions {
     if (i.commandName !== COMMANDS.appeal) return i.respond([]);
     const typed = i.options.getFocused().toLowerCase();
     // Names are looked up together, not one after another, because Discord waits only 3 s for the
-    // answer; discord.js keeps each user it fetched, so the next keystroke is answered from memory.
+    // answer, and a name not fetched within AUTOCOMPLETE_WAIT_MS shows as the id. discord.js keeps
+    // each user it fetched, so a later keystroke is answered from memory, also for late fetches.
     // Matching comes before the cut to 25, so anyone banned can be found by typing their name.
+    let timer: NodeJS.Timeout | undefined;
+    const cutoff = new Promise<void>((resolve) => (timer = setTimeout(resolve, AUTOCOMPLETE_WAIT_MS)));
     const labelled = await Promise.all(
       this.engine.appealable().map(async (ban) => {
-        const name = await this.guild.client.users
-          .fetch(ban.userId)
-          .then((u) => u.username)
-          .catch(() => ban.userId);
+        const name = await Promise.race([
+          this.guild.client.users
+            .fetch(ban.userId)
+            .then((u) => u.username)
+            .catch(() => ban.userId),
+          cutoff.then(() => ban.userId),
+        ]);
         const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
         return { name: `${name} (case #${ban.caseId}, ${until})`, value: ban.userId };
       }),
-    );
+    ).finally(() => clearTimeout(timer));
     const choices = labelled
       .filter((c) => !typed || c.name.toLowerCase().includes(typed))
       .slice(0, AUTOCOMPLETE_MAX)

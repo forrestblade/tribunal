@@ -110,6 +110,28 @@ describe("slash commands", () => {
     expect(w.store.getCase(2)).toMatchObject({ kind: "appeal", targetId: "777", appealOf: 1 });
   });
 
+  it("/appeal autocomplete answers within Discord's 3 s, with the id where a name is slow", async () => {
+    bannedUser("777", 16);
+    w.guild.client.users.fetch.mockImplementation(() => new Promise(() => undefined));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const respond = vi.fn(async () => undefined);
+      const done = w.emit({
+        isAutocomplete: () => true,
+        commandName: "appeal",
+        options: { getFocused: () => "" },
+        respond,
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(firstArg(respond)).toEqual([
+        { name: `777 (case #1, until ${new Date(START + 14 * DAY).toISOString().slice(0, 10)})`, value: "777" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("/appeal refuses someone with no ban from the bot", async () => {
     const r = await w.slash("appeal", "V1", { who: "123", reason: "?" });
     expect(replyText(r.editReply)).toBe("That person doesn't have an active ban from the bot.");
