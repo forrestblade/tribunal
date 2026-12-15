@@ -638,6 +638,144 @@ describe("housekeeping", () => {
     expect(r.ok ? "" : r.reason).not.toContain("older ban");
   });
 
+  // Tests from the mutation pass (agent/trib-mutants): each one fails on a code change the
+  // older tests let through.
+
+  /** A ban on `who` from a case filed about someone else, so the lanes stay free. */
+  const banOf = (who: string, until: number | null, filer = "V6", about = "V7") => {
+    const c = expectOk(file("warn", { proposer: by(filer), target: by(about) }));
+    store.addBan({ userId: who, caseId: c.id, imposedAt: now, until, shadow: false });
+    return c;
+  };
+  const appeal = (userId = "T", proposer = "P") =>
+    engine.fileAppeal({ proposer: by(proposer), userId, reason: "sorry", members });
+
+  it("waits the set number of days before a permanent ban can be appealed", () => {
+    const c = banOf("T", null);
+    const opens = now + DEFAULT_POLICY.appeal.permanentAfterDays * DAY;
+    now = opens - 1;
+    expect(appeal().ok ? "" : (appeal() as { reason: string }).reason).toBe(
+      `The ban from case #${c.id} can be appealed from <t:${opens / 1000}:f>.`,
+    );
+    now = opens;
+    expect(expectOk(appeal()).appealOf).toBe(c.id);
+  });
+
+  it("is not held up by failed cases about other things or other bans", () => {
+    const other = banOf("V8", null, "V9", "V10");
+    now += 30 * DAY;
+    const failedAppeal = expectOk(appeal("V8", "V9"));
+    const failedSanction = expectOk(file("warn", { proposer: by("V11"), target: by("V12") }));
+    now = failedAppeal.closesAt;
+    engine.closeDue();
+    expect(store.getCase(failedAppeal.id)).toMatchObject({ status: "failed", appealOf: other.id });
+    expect(store.getCase(failedSanction.id)?.status).toBe("failed");
+    const ban = banOf("T", now + 2 * DAY);
+    now += DAY;
+    expect(expectOk(appeal()).appealOf).toBe(ban.id);
+  });
+
+  it("says nothing more than the date when no older ban is ready", () => {
+    const c = banOf("T", now + 30 * DAY);
+    const r = appeal();
+    expect(r.ok ? "" : r.reason).toBe(
+      `The ban from case #${c.id} can be appealed from <t:${(now + 15 * DAY) / 1000}:f>.`,
+    );
+  });
+
+  it("names two older bans that are ready, and only the person's own", () => {
+    const a = banOf("T", null);
+    now += DAY;
+    const b = banOf("T", null, "V8", "V9");
+    banOf("V1", null, "V10", "V11");
+    now += 30 * DAY;
+    const newer = banOf("T", now + 30 * DAY, "V12", "V13");
+    const r = appeal();
+    expect(r.ok ? "" : r.reason).toBe(
+      `The ban from case #${newer.id} can be appealed from <t:${(now + 15 * DAY) / 1000}:f>.` +
+        ` The older bans from cases #${b.id}, #${a.id} could be appealed already, but an appeal is always about the newest ban, so they come after that one.`,
+    );
+  });
+
+  it("calls an older ban ready again once its failed appeal's wait is over", () => {
+    const old = banOf("T", null);
+    now += 30 * DAY;
+    const failed = expectOk(appeal());
+    now = failed.closesAt;
+    engine.closeDue();
+    const closedAt = store.getCase(failed.id)!.closedAt!;
+    now += DAY;
+    const unrelated = expectOk(file("warn", { proposer: by("V11"), target: by("V12") }));
+    now = unrelated.closesAt;
+    engine.closeDue();
+    now = closedAt + 30 * DAY - 1;
+    banOf("T", now + 30 * DAY, "V8", "V9");
+    const early = appeal();
+    expect(early.ok ? "" : early.reason).not.toContain("could be appealed already");
+    now = closedAt + 30 * DAY;
+    const late = appeal();
+    expect(late.ok ? "" : late.reason).toContain(`The older ban from case #${old.id} could be appealed already`);
+    expect(late.ok ? "" : late.reason).toContain("so it comes after that one.");
+  });
+
+  it("unbans after a passed appeal when only someone else has a ban", () => {
+    const c = banOf("T", null);
+    banOf("V1", null, "V8", "V9");
+    now += 30 * DAY;
+    const a = expectOk(appeal());
+    voteYes(a.id, ["V2", "V3", "V4", "V5", "V10"]);
+    now = a.closesAt;
+    const s = engine.closeDue().find((x) => x.case.id === a.id);
+    expect(s?.effects).toEqual([{ type: "unban", userId: "T" }]);
+    expect(store.activeBanOf(c.id)).toBeNull();
+  });
+
+  it("knows which ban a scheduled unban may lift, and only for that person", () => {
+    const c = banOf("T", now + 30 * DAY);
+    expect(engine.banToLift("T", c.id)?.id).toBe(c.id);
+    expect(engine.banToLift("X", c.id)).toBeNull();
+    expect(engine.liftDueBan("X", c.id)).toBeNull();
+    expect(store.activeBanOf(c.id)).not.toBeNull();
+    now += 15 * DAY;
+    const a = expectOk(appeal());
+    expect(engine.banToLift("T", a.id)).toBeNull();
+    voteYes(a.id, ["V1", "V2", "V3", "V4", "V5"]);
+    now = a.closesAt;
+    engine.closeDue();
+    expect(engine.banToLift("T", a.id)?.id).toBe(a.id);
+    expect(engine.banToLift("X", a.id)).toBeNull();
+    banOf("T", null, "V8", "V9");
+    expect(engine.banToLift("T", a.id)).toBeNull();
+  });
+
+  it("does not retry a failed appeal's unban", () => {
+    banOf("T", null);
+    now += 30 * DAY;
+    const a = expectOk(appeal());
+    now = a.closesAt;
+    engine.closeDue();
+    store.liftBans("T", false, now);
+    expect(engine.banToLift("T", a.id)).toBeNull();
+  });
+
+  it("does not count someone else's ban as another ban on the person", () => {
+    const c = banOf("T", now + 30 * DAY);
+    banOf("V1", null, "V8", "V9");
+    expect(engine.otherBan("T", store.getCase(c.id)!)).toBeNull();
+    const second = banOf("T", null, "V10", "V11");
+    expect(engine.otherBan("T", store.getCase(c.id)!)?.caseId).toBe(second.id);
+  });
+
+  it("says whether an unacted case passed", () => {
+    const yes = expectOk(file("warn"));
+    voteYes(yes.id, ["V1", "V2", "V3"]);
+    const no = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    now = Math.max(yes.closesAt, no.closesAt);
+    engine.closeDue();
+    const passed = Object.fromEntries(engine.unacted().map((s) => [s.case.id, s.passed]));
+    expect(passed).toEqual({ [yes.id]: true, [no.id]: false });
+  });
+
   it("reports the breaker pause and its end", () => {
     expect(engine.breakerPausedUntil()).toBeNull();
     for (let i = 1; i <= 6; i++) file("warn", { target: by(`V${i}`), proposer: by(`V${i + 6}`) });
