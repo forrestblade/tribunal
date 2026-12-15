@@ -454,10 +454,11 @@ export class Engine {
       const eligibleAt = this.appealableFrom(ban);
       if (this.now() < eligibleAt) {
         // An older ban past its own date can't be appealed ahead of the newest; say so, or the
-        // refusal reads as if no ban of theirs could be appealed.
+        // refusal reads as if no ban of theirs could be appealed. A ban whose own appeal failed
+        // recently is not ready either, until that wait is over.
         const ready = this.store
           .activeBans(this.shadow)
-          .filter((b) => b.userId === userId && b.caseId !== ban.caseId && this.now() >= this.appealableFrom(b))
+          .filter((b) => b.userId === userId && b.caseId !== ban.caseId && this.now() >= this.appealOpensAt(b))
           .map((b) => `#${b.caseId}`);
         const which = ready.length === 1 ? `ban from case ${ready[0]}` : `bans from cases ${ready.join(", ")}`;
         const older = ready.length
@@ -491,6 +492,16 @@ export class Engine {
   }
 
   /** When a ban becomes appealable: after a share of a timed ban, or a set number of days for a permanent one. */
+  /** When an appeal of this ban could be filed: its own date, or later if an appeal of it failed recently. */
+  private appealOpensAt(ban: BanRecord): number {
+    const retryAfter = this.policy.appeal.retryAfterFailDays * DAY;
+    const failed = this.store
+      .casesClosedAfter(this.now() - retryAfter)
+      .filter((c) => c.status === "failed" && c.kind === "appeal" && c.appealOf === ban.caseId)
+      .map((c) => c.closedAt! + retryAfter);
+    return Math.max(this.appealableFrom(ban), ...failed);
+  }
+
   private appealableFrom(ban: BanRecord): number {
     const rule = this.policy.appeal;
     return ban.until === null

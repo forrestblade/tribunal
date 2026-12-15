@@ -591,6 +591,24 @@ describe("housekeeping", () => {
     expect(reason).toContain("an appeal is always about the newest ban");
   });
 
+  it("does not call an older ban appealable while its own failed appeal is still cooling off", () => {
+    const old = banT();
+    now += 15 * DAY;
+    const failed = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
+    expect(failed.appealOf).toBe(old.id);
+    now = failed.closesAt;
+    engine.closeDue();
+    expect(store.getCase(failed.id)?.status).toBe("failed");
+    now += DAY;
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until: now + 30 * DAY, shadow: false });
+    const r = engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members });
+    expect(r.ok).toBe(false);
+    const reason = r.ok ? "" : r.reason;
+    expect(reason).toContain(`The ban from case #${newer.id} can be appealed from`);
+    expect(reason).not.toContain("could be appealed already");
+  });
+
   it("does not mention older bans that can't be appealed yet either", () => {
     banT();
     now += DAY;
