@@ -675,6 +675,13 @@ describe("housekeeping", () => {
     expect(expectOk(appeal()).appealOf).toBe(ban.id);
   });
 
+  it("refuses a second appeal for someone while one is open", () => {
+    banOf("T", null);
+    now += 30 * DAY;
+    const first = expectOk(appeal());
+    expectNo(appeal("T", "V1"), `There's already an open case about them (case #${first.id})`);
+  });
+
   it("says nothing more than the date when no older ban is ready", () => {
     const c = banOf("T", now + 30 * DAY);
     const r = appeal();

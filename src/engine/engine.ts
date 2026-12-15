@@ -248,7 +248,9 @@ export class Engine {
 
   private checkLaneFree(lane: Lane, accused: string[], proposerId: string): string | null {
     const open = this.store.openCases().filter((c) => laneOf(c) === lane);
-    const aboutThem = open.find((c) => this.accusedOf(c).some((id) => accused.includes(id)));
+    // An appeal accuses nobody, but it is about the banned person: one open appeal per person.
+    const about = (c: CaseRecord) => (c.kind === "appeal" ? [c.targetId] : this.accusedOf(c));
+    const aboutThem = open.find((c) => about(c).some((id) => accused.includes(id)));
     if (aboutThem) return `There's already an open case about them (case #${aboutThem.id}). Vote on that one.`;
     const mine = open.find((c) => c.proposerId === proposerId);
     if (mine) return `You already have an open case (case #${mine.id}). Wait for it to close.`;
