@@ -141,7 +141,11 @@ export class Court {
       // Discord first: if it refuses, the ban stays on record and the unban is tried again later.
       // The job stays open until Discord has answered, so a crash in between leaves it due at the
       // next start. Only the clock runs these jobs, one tick at a time, so nothing else takes it meanwhile.
-      const { lifted, notes } = await this.actions.liftBan(job.userId, c);
+      // While another ban from the bot stands, Discord keeps them banned: lift only the record.
+      const other = c.kind === "appeal" ? null : this.engine.otherBan(job.userId, c);
+      const { lifted, notes } = other
+        ? { lifted: true, notes: [`They are still banned by case #${other.caseId}.`] }
+        : await this.actions.liftBan(job.userId, c);
       if (lifted) {
         this.store.tx(() => {
           this.engine.liftDueBan(job.userId, job.caseId);

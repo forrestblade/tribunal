@@ -472,7 +472,19 @@ export class Store {
     ).map(toBan);
   }
 
-  liftBan(userId: string, shadow: boolean, at: number): void {
+  /** The ban a case imposed, if it is still active. */
+  activeBanOf(caseId: number): BanRecord | null {
+    const r = this.get("SELECT * FROM bans WHERE case_id = ? AND lifted_at IS NULL", caseId);
+    return r ? toBan(r) : null;
+  }
+
+  /** Lift the ban one case imposed. Other bans on the same person stay. */
+  liftBan(caseId: number, at: number): void {
+    this.run("UPDATE bans SET lifted_at = ? WHERE case_id = ? AND lifted_at IS NULL", at, caseId);
+  }
+
+  /** Lift every ban a person has in one mode, live or trial run: for a ban lifted by hand in Discord. */
+  liftBans(userId: string, shadow: boolean, at: number): void {
     this.run(
       "UPDATE bans SET lifted_at = ? WHERE user_id = ? AND shadow = ? AND lifted_at IS NULL",
       at,
@@ -528,6 +540,11 @@ export class Store {
       userId,
       flag(shadow),
     );
+  }
+
+  /** Cancel the open scheduled actions of one case. */
+  cancelScheduledOf(kind: ScheduledKind, caseId: number, at: number): void {
+    this.run("UPDATE scheduled SET done_at = ? WHERE kind = ? AND case_id = ? AND done_at IS NULL", at, kind, caseId);
   }
 
   addPending(kind: PendingKind, userId: string, caseId: number, minutes: number | null, at: number): void {

@@ -3,6 +3,7 @@ import { findStep, stepsFor, type Policy, type Step, type Track } from "../polic
 import type { Store } from "../store.js";
 import {
   laneOf,
+  type BanRecord,
   type CaseRecord,
   type Evidence,
   type Lane,
@@ -569,11 +570,13 @@ export class Engine {
       }
       case "appeal": {
         if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
-        // Lift only the ban that was appealed. If it ended while the vote ran and the person has
-        // been banned again since, the newer ban stands.
-        if (this.store.activeBan(c.targetId, c.shadow)?.caseId !== c.appealOf) return [];
-        this.store.liftBan(c.targetId, c.shadow, now);
-        this.store.cancelScheduled("unban", c.targetId, c.shadow, now);
+        // Lift only the ban that was appealed, if it is still on. Any other ban the person has
+        // stands, and while one does Discord keeps them banned.
+        const appealed = c.appealOf === null ? null : this.store.activeBanOf(c.appealOf);
+        if (!appealed || appealed.shadow !== c.shadow) return [];
+        this.store.liftBan(appealed.caseId, now);
+        this.store.cancelScheduledOf("unban", appealed.caseId, now);
+        if (this.store.activeBan(c.targetId, c.shadow)) return [];
         return [{ type: "unban", userId: c.targetId }];
       }
       case "sanction":
@@ -635,9 +638,19 @@ export class Engine {
   banToLift(userId: string, caseId: number): CaseRecord | null {
     const c = this.store.getCase(caseId);
     if (!c) return null;
-    const ban = this.store.activeBan(userId, c.shadow);
-    if (c.kind === "appeal") return c.status === "passed" && c.targetId === userId && !ban ? c : null;
-    return ban && ban.caseId === caseId ? c : null;
+    if (c.kind === "appeal") {
+      return c.status === "passed" && c.targetId === userId && !this.store.activeBan(userId, c.shadow) ? c : null;
+    }
+    const ban = this.store.activeBanOf(caseId);
+    return ban && ban.userId === userId ? c : null;
+  }
+
+  /**
+   * Another active ban on the person, besides the one this case imposed, in the case's mode.
+   * While there is one, lifting this case's ban must not unban them in Discord.
+   */
+  otherBan(userId: string, c: CaseRecord): BanRecord | null {
+    return this.store.activeBans(c.shadow).find((b) => b.userId === userId && b.caseId !== c.id) ?? null;
   }
 
   /** A scheduled unban came due and Discord has lifted it. Returns the case if the ban was still ours to lift. */
@@ -645,7 +658,7 @@ export class Engine {
     return this.store.tx(() => {
       const c = this.banToLift(userId, caseId);
       if (!c) return null;
-      this.store.liftBan(userId, c.shadow, this.now());
+      this.store.liftBan(caseId, this.now());
       return c;
     });
   }
@@ -655,7 +668,7 @@ export class Engine {
     this.store.tx(() => {
       const ban = this.store.activeBan(userId, false);
       if (!ban) return;
-      this.store.liftBan(userId, false, this.now());
+      this.store.liftBans(userId, false, this.now());
       this.store.cancelScheduled("unban", userId, false, this.now());
       this.store.endStrike(ban.caseId, this.now());
     });

@@ -97,6 +97,37 @@ async function banFor30Days(w: World): Promise<number> {
   return id;
 }
 
+/**
+ * Give T an older permanent ban that Discord refused, then a newer 30 day ban that Discord
+ * applied: two active bans on record. T serves a 30 day ban first, to reach the permanent step.
+ */
+async function permanentThen30Days(w: World): Promise<{ permanent: number; newer: number; bannedAt: number }> {
+  await banFor30Days(w);
+  time.now += 30 * DAY;
+  await w.tick();
+  w.addMember(T);
+  time.now += DAY;
+
+  w.guild.members.ban.mockRejectedValueOnce(apiError(50013, "Missing Permissions", 403));
+  const permanent = await fileCase(w, "ban", "came back and kept at it");
+  await vote(w, permanent, voters.slice(0, 10));
+  expect(w.store.getCase(permanent)!.status).toBe("passed");
+  expect(w.members.has(T)).toBe(true);
+  time.now += DAY;
+
+  const newer = await fileCase(w, "ban-30d", "still at it");
+  await vote(w, newer, voters.slice(0, 10));
+  expect(w.store.getCase(newer)!.status).toBe("passed");
+  expect(w.banned.has(T)).toBe(true);
+  expect(
+    rows(w, "bans")
+      .filter((b) => b.lifted_at === null)
+      .map((b) => b.case_id),
+  ).toEqual([permanent, newer]);
+  w.discord.calls.length = 0;
+  return { permanent, newer, bannedAt: time.now };
+}
+
 describe("report, vote, punish", () => {
   it("times a member out up the ladder, each step a passed vote, a DM, a strike and a Discord call", async () => {
     const w = server();
@@ -271,6 +302,43 @@ describe("after the ban", () => {
     expect(w.discord.logs.at(-1)).toBe(`Case #${id}: lifted <@${T}>'s ban, time served.`);
     await w.tick();
     expect(w.discord.calls.filter((c) => c === "unban")).toHaveLength(1);
+  });
+
+  it("keeps an older permanent ban when a newer 30 day ban is lifted by appeal", async () => {
+    const w = server();
+    const { permanent, newer, bannedAt } = await permanentThen30Days(w);
+
+    time.now = bannedAt + 15 * DAY;
+    const filed = await w.slash("appeal", "V1", { who: T, reason: "they apologised" });
+    const appealId = Number(/Filed case #(\d+)/.exec(replyText(filed.editReply))?.[1]);
+    expect(w.store.getCase(appealId)).toMatchObject({ kind: "appeal", appealOf: newer });
+    await vote(w, appealId, ["P", "V2", "V3", "V4", "V5", "V6", "V7"]);
+    expect(w.store.getCase(appealId)!.status).toBe("passed");
+
+    expect(w.discord.calls).not.toContain("unban");
+    expect(w.banned.has(T)).toBe(true);
+    expect(w.store.activeBan(T, false)).toMatchObject({ caseId: permanent });
+    expect(rows(w, "bans").find((b) => b.case_id === newer)).toMatchObject({ lifted_at: time.now });
+
+    time.now = bannedAt + 31 * DAY;
+    await w.tick();
+    await w.tick();
+    expect(w.discord.calls).not.toContain("unban");
+    expect(w.store.activeBan(T, false)).toMatchObject({ caseId: permanent });
+  });
+
+  it("keeps an older permanent ban when a newer 30 day ban runs out", async () => {
+    const w = server();
+    const { permanent, newer, bannedAt } = await permanentThen30Days(w);
+
+    time.now = bannedAt + 30 * DAY;
+    await w.tick();
+    await w.tick();
+    expect(w.discord.calls).not.toContain("unban");
+    expect(w.banned.has(T)).toBe(true);
+    expect(w.store.activeBan(T, false)).toMatchObject({ caseId: permanent });
+    expect(rows(w, "bans").find((b) => b.case_id === newer)).toMatchObject({ lifted_at: time.now });
+    expect(w.discord.logs.at(-1)).toContain(`still banned by case #${permanent}`);
   });
 
   it("follows a ban lifted by hand in Discord: no unban later, the strike ends then", async () => {

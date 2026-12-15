@@ -509,6 +509,24 @@ describe("housekeeping", () => {
     expect(store.dueScheduled(now + 100 * DAY).map((x) => x.caseId)).toEqual([newer.id]);
   });
 
+  it("lifts an appealed ban that is still on, but sends no unban while a newer ban stands", () => {
+    const old = banT();
+    now += 15 * DAY;
+    const a = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
+    voteYes(a.id, ["V1", "V2", "V3", "V4", "V5"]);
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    const until = now + 60 * DAY;
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until, shadow: false });
+    store.schedule("unban", "T", newer.id, until);
+    now = a.closesAt;
+    const [s] = engine.closeDue().filter((x) => x.case.id === a.id);
+    expect(s?.effects).toEqual([]);
+    expect(store.activeBans(false).map((b) => b.caseId)).toEqual([newer.id]);
+    expect(store.dueScheduled(now + 100 * DAY).map((x) => x.caseId)).toEqual([newer.id]);
+    expect(store.strikes("T", false).find((x) => x.caseId === old.id)).toBeUndefined();
+    expect(engine.appealable()).toEqual([{ userId: "T", caseId: newer.id, until }]);
+  });
+
   it("lists banned members for appeals", () => {
     const c = banT();
     expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY }]);

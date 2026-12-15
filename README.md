@@ -50,7 +50,7 @@ Type `/help` in the server to check it answers.
 
 **Feuds.** After A files against B, B can't file against A for 24 hours, but can post a statement on the case with the Statement button. Someone outside a feud can propose a 7 day **no-contact order** with `/nocontact`: the bot removes replies and mentions between the two and moves whoever joins the other's voice channel. 4 yes, 2/3, 2 hours.
 
-**Appeals.** Any member can propose lifting a ban with `/appeal` once half of it has passed (30 days for a permanent ban). 5 yes, majority, 24 hours. If it passes the ban is lifted and the strike voided (if that ban ran out during the vote and the person was banned again, only the old strike is voided); if Discord refuses the unban, the bot asks again every hour. A failed appeal can't be retried for 30 days. The banned person isn't in the server, so the bot DMs them the result and how appeals work before it bans them.
+**Appeals.** Any member can propose lifting a ban with `/appeal` once half of it has passed (30 days for a permanent ban). 5 yes, majority, 24 hours. If it passes the ban is lifted and the strike voided (if that ban ran out during the vote and the person was banned again, only the old strike is voided); if Discord refuses the unban, the bot asks again every hour. When the person has another ban from the bot, that one stands: lifting a ban, by appeal or because it ran out, then leaves them banned in Discord. A failed appeal can't be retried for 30 days. The banned person isn't in the server, so the bot DMs them the result and how appeals work before it bans them.
 
 **Guardrails.** One open case per person per lane (cool-offs run alongside regular cases). After a failed vote the same punishment can't be proposed against the same person for 24 hours (30 minutes for cool-offs). More than 5 cases in an hour pauses filing for an hour. A case that couldn't pass with the voters available is refused with the reason. Every action carries the case number in Discord's audit log.
 
@@ -269,7 +269,7 @@ Every example in this README is loaded by the tests (`test/readme.test.ts`).
 ```sh
 npm ci
 npm run check       # typecheck, lint (eslint + prettier), tests
-npm test            # 212 tests: rules engine, store, rendering, Discord actions, no-contact guard, config, the deploy script, the README itself, the bot through fake Discord objects, and seeded random configs and votes
+npm test            # 215 tests: rules engine, store, rendering, Discord actions, no-contact guard, config, the deploy script, the README itself, the bot through fake Discord objects, and seeded random configs and votes
 npm run build
 ```
 
