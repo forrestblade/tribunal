@@ -26,11 +26,18 @@ describe("deploy/install.sh", () => {
     expect(/^NODE_MIN=(\S+)$/m.exec(text)![1]).toBe(engines);
   });
 
+  it("checks the Node the service runs, not whichever is first on PATH", () => {
+    const unit = readFileSync(new URL("../deploy/tribunal.service", import.meta.url), "utf8");
+    const execStart = /^ExecStart=(\S+)/m.exec(unit)![1];
+    expect(/^NODE_BIN=(\S+)$/m.exec(text)![1]).toBe(execStart);
+    expect(text).not.toMatch(/\$\(node |command -v node/);
+  });
+
   it("node_ok compares major and minor against NODE_MIN", () => {
     const fn = /^node_ok\(\) \{\n[\s\S]*?\n\}$/m.exec(text)![0];
-    const ok = (min: string) => {
+    const ok = (min: string, bin = process.execPath) => {
       try {
-        execFileSync("bash", ["-c", `${fn}\nNODE_MIN=${min}\nnode_ok`]);
+        execFileSync("bash", ["-c", `${fn}\nNODE_MIN=${min}\nNODE_BIN='${bin}'\nnode_ok`]);
         return true;
       } catch {
         return false;
@@ -42,6 +49,7 @@ describe("deploy/install.sh", () => {
     expect(ok(`${major - 1}.99`)).toBe(true);
     expect(ok(`${major}.${minor + 1}`)).toBe(false);
     expect(ok(`${major + 1}.0`)).toBe(false);
+    expect(ok("1.0", "/nonexistent/node")).toBe(false);
   });
 
   it("installs rsync when it is missing, since the copy step needs it", () => {
