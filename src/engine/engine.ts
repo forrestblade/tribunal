@@ -568,9 +568,12 @@ export class Engine {
         return [{ type: "noContact", aId: c.targetId, bId: c.partyBId!, until }];
       }
       case "appeal": {
+        if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
+        // Lift only the ban that was appealed. If it ended while the vote ran and the person has
+        // been banned again since, the newer ban stands.
+        if (this.store.activeBan(c.targetId, c.shadow)?.caseId !== c.appealOf) return [];
         this.store.liftBan(c.targetId, c.shadow, now);
         this.store.cancelScheduled("unban", c.targetId, c.shadow, now);
-        if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
         return [{ type: "unban", userId: c.targetId }];
       }
       case "sanction":
