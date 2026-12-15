@@ -43,7 +43,8 @@ export type Effect =
   | { type: "ban"; userId: string; days: number | null }
   | { type: "unban"; userId: string }
   /** An appeal passed but another ban, from case `caseId`, keeps the person out. Nothing to do in Discord. */
-  | { type: "staysBanned"; userId: string; caseId: number }
+  /** caseId is the newest ban that stands; bans lists every one, newest first, when there are two or more. */
+  | { type: "staysBanned"; userId: string; caseId: number; bans?: { caseId: number; until: number | null }[] }
   | { type: "noContact"; aId: string; bId: string; until: number };
 
 export interface Settled {
@@ -607,8 +608,13 @@ export class Engine {
           this.store.liftBan(appealed.caseId, now);
           this.store.cancelScheduledOf("unban", appealed.caseId, now);
         }
-        const other = this.store.activeBan(c.targetId, c.shadow);
-        if (other) return [{ type: "staysBanned", userId: c.targetId, caseId: other.caseId }];
+        const standing = this.store.activeBans(c.shadow).filter((b) => b.userId === c.targetId);
+        const other = standing[0];
+        if (other) {
+          const stays: Effect = { type: "staysBanned", userId: c.targetId, caseId: other.caseId };
+          if (standing.length > 1) stays.bans = standing.map((b) => ({ caseId: b.caseId, until: b.until }));
+          return [stays];
+        }
         return appealed ? [{ type: "unban", userId: c.targetId }] : [];
       }
       case "sanction":

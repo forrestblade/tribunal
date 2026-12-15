@@ -123,11 +123,20 @@ export function effectText(e: Effect, shadow: boolean): string {
       }
       case "unban":
         return [`Unbanned ${mention(e.userId)}`, `Would unban ${mention(e.userId)}`];
-      case "staysBanned":
+      case "staysBanned": {
+        if (e.bans && e.bans.length > 1) {
+          const list = e.bans.map((b) => `#${b.caseId} (${b.until === null ? "permanent" : `until ${when(b.until)}`})`);
+          const cases = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+          return [
+            `${mention(e.userId)} stays banned under cases ${cases}`,
+            `${mention(e.userId)} would stay banned under cases ${cases}`,
+          ];
+        }
         return [
           `${mention(e.userId)} stays banned under case #${e.caseId}`,
           `${mention(e.userId)} would stay banned under case #${e.caseId}`,
         ];
+      }
       case "noContact":
         return [
           `Put ${mention(e.aId)} and ${mention(e.bId)} under a no-contact order until ${when(e.until)}`,

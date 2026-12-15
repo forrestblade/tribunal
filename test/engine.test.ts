@@ -527,6 +527,33 @@ describe("housekeeping", () => {
     expect(engine.appealable()).toEqual([{ userId: "T", caseId: newer.id, until, others: 0 }]);
   });
 
+  it("names every ban that still stands after an appeal passes, newest first, permanent ones too", () => {
+    const perm = expectOk(file("warn", { proposer: by("V8"), target: by("V9") }));
+    store.addBan({ userId: "T", caseId: perm.id, imposedAt: now, until: null, shadow: false });
+    now += DAY;
+    const appealed = banT();
+    now += 15 * DAY;
+    const a = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
+    expect(a.appealOf).toBe(appealed.id);
+    voteYes(a.id, ["V1", "V2", "V3", "V4", "V5"]);
+    const newer = expectOk(file("warn", { proposer: by("V6"), target: by("V7") }));
+    const until = now + 40 * DAY;
+    store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until, shadow: false });
+    now = a.closesAt;
+    const [s] = engine.closeDue().filter((x) => x.case.id === a.id);
+    expect(s?.effects).toEqual([
+      {
+        type: "staysBanned",
+        userId: "T",
+        caseId: newer.id,
+        bans: [
+          { caseId: newer.id, until },
+          { caseId: perm.id, until: null },
+        ],
+      },
+    ]);
+  });
+
   it("lists banned members for appeals", () => {
     const c = banT();
     expect(engine.appealable()).toEqual([{ userId: "T", caseId: c.id, until: now + 30 * DAY, others: 0 }]);

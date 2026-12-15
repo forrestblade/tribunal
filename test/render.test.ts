@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Engine } from "../src/engine/engine.js";
+import { Engine, type Effect } from "../src/engine/engine.js";
 import { buildCommands } from "../src/discord/commands.js";
 import { closedCard, effectText, helpText, logLine, openCard } from "../src/discord/render.js";
 import { DEFAULT_POLICY as P } from "../src/policy.js";
@@ -138,6 +138,26 @@ describe("closedCard and logLine", () => {
     const e = { type: "staysBanned", userId: "T", caseId: 4 } as const;
     expect(effectText(e, false)).toBe("<@T> stays banned under case #4.");
     expect(effectText(e, true)).toBe("<@T> would stay banned under case #4.");
+  });
+
+  it("names every ban that still stands, newest first, with when each ends", () => {
+    const until = 1_800_000_000_000;
+    const e: Effect = {
+      type: "staysBanned",
+      userId: "T",
+      caseId: 7,
+      bans: [
+        { caseId: 7, until },
+        { caseId: 5, until: null },
+        { caseId: 1, until: null },
+      ],
+    };
+    expect(effectText(e, false)).toBe(
+      "<@T> stays banned under cases #7 (until <t:1800000000:f>), #5 (permanent) and #1 (permanent).",
+    );
+    expect(effectText(e, true)).toBe(
+      "<@T> would stay banned under cases #7 (until <t:1800000000:f>), #5 (permanent) and #1 (permanent).",
+    );
   });
 });
 
