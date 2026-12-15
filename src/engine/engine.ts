@@ -452,7 +452,9 @@ export class Engine {
         ban.until === null
           ? ban.imposedAt + rule.permanentAfterDays * DAY
           : ban.imposedAt + (ban.until - ban.imposedAt) * rule.afterFractionOfBan;
-      if (this.now() < eligibleAt) return refuse(`This ban can be appealed from ${when(eligibleAt)}.`);
+      if (this.now() < eligibleAt) {
+        return refuse(`The ban from case #${ban.caseId} can be appealed from ${when(eligibleAt)}.`);
+      }
 
       const problem =
         this.checkLaneFree("appeal", [userId], proposer.id) ??

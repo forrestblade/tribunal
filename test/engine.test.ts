@@ -544,6 +544,13 @@ describe("housekeeping", () => {
     expect(a.appealOf).not.toBe(old.id);
   });
 
+  it("names the case when a ban can't be appealed yet", () => {
+    const c = banT();
+    const r = engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.reason).toContain(`case #${c.id}`);
+  });
+
   it("reports the breaker pause and its end", () => {
     expect(engine.breakerPausedUntil()).toBeNull();
     for (let i = 1; i <= 6; i++) file("warn", { target: by(`V${i}`), proposer: by(`V${i + 6}`) });
