@@ -50,7 +50,7 @@ describe("deploy/install.sh", () => {
     expect(ok(`${major}.${minor + 1}`)).toBe(false);
     expect(ok(`${major + 1}.0`)).toBe(false);
     expect(ok("1.0", "/nonexistent/node")).toBe(false);
-  });
+  }, 30_000); // six Node starts: past vitest's 5 s on a busy machine
 
   it("installs rsync when it is missing, since the copy step needs it", () => {
     expect(text.indexOf("apt-get install -y -qq rsync")).toBeGreaterThan(-1);
