@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Engine, type Effect } from "../src/engine/engine.js";
 import { buildCommands } from "../src/discord/commands.js";
-import { closedCard, effectText, helpText, logLine, openCard } from "../src/discord/render.js";
+import { closedCard, dmForEffect, effectText, helpText, logLine, openCard } from "../src/discord/render.js";
 import { DEFAULT_POLICY as P } from "../src/policy.js";
 import { Store } from "../src/store.js";
 import type { CaseRecord } from "../src/types.js";
@@ -200,5 +200,27 @@ describe("helpText and commands", () => {
     const caseCmd = buildCommands(P, rules)[0] as { options: { name: string; choices?: { value: string }[] }[] };
     const choices = caseCmd.options.find((o) => o.name === "rule")!.choices!.map((c) => c.value);
     expect(choices).toEqual([...rules, "Other"]);
+  });
+});
+
+describe("appeal wait in the ban DM and help", () => {
+  const ban: Effect = { type: "ban", userId: "T", days: 30 };
+  const at = (afterFractionOfBan: number) => ({ ...P, appeal: { ...P.appeal, afterFractionOfBan } });
+
+  it("says half for the default", () => {
+    expect(dmForEffect(ban, caseOf(), P, "G")).toContain("/appeal once half the time has passed.");
+    expect(helpText(P, [], false)).toContain("once half the ban has passed");
+  });
+
+  it("follows a configured share instead of always saying half", () => {
+    const dm = dmForEffect(ban, caseOf(), at(0.25), "G");
+    expect(dm).toContain("/appeal once 25% of the time has passed.");
+    expect(dm).not.toContain("half");
+    expect(helpText(at(0.25), [], false)).toContain("once 25% of the ban has passed");
+  });
+
+  it("says any time when bans can be appealed at once", () => {
+    expect(dmForEffect(ban, caseOf(), at(0), "G")).toContain("/appeal at any time.");
+    expect(helpText(at(0), [], false)).toContain("by any member at any time (");
   });
 });
