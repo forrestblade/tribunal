@@ -600,13 +600,16 @@ export class Engine {
         if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
         // Lift only the ban that was appealed, if it is still on. Any other ban the person has
         // stands, and while one does Discord keeps them banned; the result says which one.
+        // That includes a ban imposed again after the appealed one ran out during the vote.
         const appealed = c.appealOf === null ? null : this.store.activeBanOf(c.appealOf);
-        if (!appealed || appealed.shadow !== c.shadow) return [];
-        this.store.liftBan(appealed.caseId, now);
-        this.store.cancelScheduledOf("unban", appealed.caseId, now);
+        if (appealed && appealed.shadow !== c.shadow) return [];
+        if (appealed) {
+          this.store.liftBan(appealed.caseId, now);
+          this.store.cancelScheduledOf("unban", appealed.caseId, now);
+        }
         const other = this.store.activeBan(c.targetId, c.shadow);
         if (other) return [{ type: "staysBanned", userId: c.targetId, caseId: other.caseId }];
-        return [{ type: "unban", userId: c.targetId }];
+        return appealed ? [{ type: "unban", userId: c.targetId }] : [];
       }
       case "sanction":
         return this.recordSanction(c);

@@ -477,7 +477,7 @@ describe("housekeeping", () => {
     expect(store.dueScheduled(now + 100 * DAY).map((s) => s.caseId)).toEqual([live.id]);
   });
 
-  it("leaves a newer ban alone when an appeal of an older one passes", () => {
+  it("leaves a newer ban alone when an appeal of an older one passes, and says it stands", () => {
     const old = banT();
     now += 30 * DAY - 2 * HOUR;
     const a = expectOk(engine.fileAppeal({ proposer: by("P"), userId: "T", reason: "sorry", members }));
@@ -488,7 +488,7 @@ describe("housekeeping", () => {
     store.addBan({ userId: "T", caseId: newer.id, imposedAt: now, until: null, shadow: false });
     now = a.closesAt;
     const [s] = engine.closeDue().filter((x) => x.case.id === a.id);
-    expect(s?.effects).toEqual([]);
+    expect(s?.effects).toEqual([{ type: "staysBanned", userId: "T", caseId: newer.id }]);
     expect(store.activeBan("T", false)?.caseId).toBe(newer.id);
     expect(store.strikes("T", false).find((x) => x.caseId === old.id)).toBeUndefined();
   });
