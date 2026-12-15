@@ -72,13 +72,14 @@ DISCORD_TOKEN=
 # Optional: Cloud Storage bucket name for nightly backups (no gs:// prefix).
 BACKUP_BUCKET=
 EOF
-  chmod 600 "$ENV_FILE"
 fi
 if [ ! -f "$APP_DIR/config.json" ]; then
   first_run=1
   # Owner-only: the README allows the token in config.json instead of the env file.
   install -m 600 -o tribunal -g tribunal "$APP_DIR/config.example.json" "$APP_DIR/config.json"
 fi
+# Every run, so a file left readable by others, for instance by an older version of this script, is tightened.
+chmod 600 "$ENV_FILE" "$APP_DIR/config.json"
 
 if [ "$first_run" -eq 1 ]; then
   cat <<EOF

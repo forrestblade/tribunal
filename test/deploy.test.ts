@@ -57,7 +57,10 @@ describe("deploy/install.sh", () => {
     expect(text.indexOf("apt-get install -y -qq rsync")).toBeLessThan(text.indexOf("rsync -a"));
   });
 
-  it("keeps the token file root-only", () => {
-    expect(text).toContain('chmod 600 "$ENV_FILE"');
+  it("tightens the token file and config.json on every run, not only when it creates them", () => {
+    const line = /^chmod 600 "\$ENV_FILE" "\$APP_DIR\/config\.json"$/m.exec(text);
+    expect(line).not.toBeNull();
+    expect(line!.index).toBeGreaterThan(text.indexOf('"$APP_DIR/config.example.json" "$APP_DIR/config.json"'));
+    expect(line!.index).toBeGreaterThan(text.indexOf('chown -R tribunal:tribunal "$APP_DIR"'));
   });
 });
