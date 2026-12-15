@@ -798,6 +798,18 @@ describe("housekeeping", () => {
     expect(store.strikes("V1", false)[0]?.endsAt).toBeNull();
   });
 
+  it("does nothing in Discord when the appealed ban ran out during the vote", () => {
+    const c = banOf("T", now + 2 * DAY);
+    now += DAY;
+    const a = expectOk(appeal());
+    voteYes(a.id, ["V1", "V2", "V3", "V4", "V5"]);
+    now += DAY;
+    expect(engine.liftDueBan("T", c.id)?.id).toBe(c.id);
+    now = a.closesAt;
+    const s = engine.closeDue().find((x) => x.case.id === a.id);
+    expect(s).toMatchObject({ passed: true, effects: [] });
+  });
+
   it("says whether an unacted case passed", () => {
     const yes = expectOk(file("warn"));
     voteYes(yes.id, ["V1", "V2", "V3"]);
