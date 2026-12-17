@@ -228,6 +228,14 @@ describe("appeal wait in the ban DM and help", () => {
     expect(helpText(at(0.25), [], false)).toContain("once 25% of the ban has passed");
   });
 
+  it("never rounds a tiny or near-whole share to 0% or 100%", () => {
+    expect(dmForEffect(ban, caseOf(), at(0.0001), "G")).toContain("/appeal once 0.01% of the time has passed.");
+    expect(helpText(at(0.0004), [], false)).toContain("once 0.04% of the ban has passed");
+    expect(dmForEffect(ban, caseOf(), at(0.99999), "G")).toContain("/appeal once 99.999% of the time has passed.");
+    expect(dmForEffect(ban, caseOf(), at(1 / 3), "G")).toContain("/appeal once 33.3% of the time has passed.");
+    expect(dmForEffect(ban, caseOf(), at(1), "G")).toContain("/appeal once 100% of the time has passed.");
+  });
+
   it("says any time when bans can be appealed at once", () => {
     expect(dmForEffect(ban, caseOf(), at(0), "G")).toContain("/appeal at any time.");
     expect(helpText(at(0), [], false)).toContain("by any member at any time (");

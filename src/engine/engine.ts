@@ -493,7 +493,6 @@ export class Engine {
     });
   }
 
-  /** When a ban becomes appealable: after a share of a timed ban, or a set number of days for a permanent one. */
   /** When an appeal of this ban could be filed: its own date, or later if an appeal of it failed recently. */
   private appealOpensAt(ban: BanRecord): number {
     const retryAfter = this.policy.appeal.retryAfterFailDays * DAY;
@@ -504,6 +503,7 @@ export class Engine {
     return Math.max(this.appealableFrom(ban), ...failed);
   }
 
+  /** When a ban becomes appealable: after a share of a timed ban, or a set number of days for a permanent one. */
   private appealableFrom(ban: BanRecord): number {
     const rule = this.policy.appeal;
     return ban.until === null
