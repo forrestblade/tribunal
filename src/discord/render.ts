@@ -209,8 +209,17 @@ export function unbanRetryLogLine(caseId: number, userId: string, retryAt: numbe
 function appealShare(policy: Policy, of: "time" | "ban"): string {
   const f = policy.appeal.afterFractionOfBan;
   if (f === 0) return "at any time";
-  const share = f === 0.5 ? "half" : `${Math.round(f * 1000) / 10}% of`;
+  const share = f === 0.5 ? "half" : `${percent(f)}% of`;
   return `once ${share} the ${of} has passed`;
+}
+
+/** f as a percentage to one decimal, with more digits where that would read 0 or 100 for a share between them. */
+function percent(f: number): number {
+  let p = Math.round(f * 1000) / 10;
+  for (let digits = 1; f > 0 && f < 1 && (p === 0 || p === 100) && digits <= 17; digits++) {
+    p = Number((f * 100).toPrecision(digits));
+  }
+  return p;
 }
 
 export function dmForEffect(e: Effect, c: CaseRecord, policy: Policy, guildName: string): string | null {
