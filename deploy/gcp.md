@@ -35,7 +35,7 @@ git clone https://github.com/forrestblade/tribunal.git
 sudo tribunal/deploy/install.sh
 ```
 
-The first run creates `/etc/tribunal/env` and `/opt/tribunal/config.json` and prints the remaining steps: paste the token, fill in the ids, register the commands, enable the service.
+The first run creates `/etc/tribunal/env` and `/opt/tribunal/config.json` and prints the remaining steps: paste the token, fill in the ids, print the invite link and add the bot, register the commands, enable the service. The token file is root-only, and the printed register command reads it as root.
 
 ## Update
 

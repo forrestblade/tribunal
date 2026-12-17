@@ -1,6 +1,7 @@
 // Routes slash commands, context menus, buttons, modals and autocomplete to the engine.
 import {
   MessageFlags,
+  PermissionFlagsBits,
   type AutocompleteInteraction,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
@@ -32,6 +33,8 @@ async function tell(i: RepliableInteraction, content: string): Promise<void> {
   await i.reply({ content, ...EPHEMERAL });
 }
 const AUTOCOMPLETE_MAX = 25;
+/** Discord drops an autocomplete answer after 3 s; names not fetched by then show as ids. */
+const AUTOCOMPLETE_WAIT_MS = 2_000;
 
 type FilingInteraction = ChatInputCommandInteraction | ModalSubmitInteraction;
 type FormOpener = UserContextMenuCommandInteraction | MessageContextMenuCommandInteraction | ButtonInteraction;
@@ -177,16 +180,33 @@ export class Interactions {
   private async onAutocomplete(i: AutocompleteInteraction): Promise<void> {
     if (i.commandName !== COMMANDS.appeal) return i.respond([]);
     const typed = i.options.getFocused().toLowerCase();
-    const choices: { name: string; value: string }[] = [];
-    for (const ban of this.engine.appealable().slice(0, AUTOCOMPLETE_MAX)) {
-      const name = await this.guild.client.users
-        .fetch(ban.userId)
-        .then((u) => u.username)
-        .catch(() => ban.userId);
-      const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
-      const label = `${name} (case #${ban.caseId}, ${until})`;
-      if (!typed || label.toLowerCase().includes(typed)) choices.push({ name: label.slice(0, 100), value: ban.userId });
-    }
+    // Names are looked up together, not one after another, because Discord waits only 3 s for the
+    // answer, and a name not fetched within AUTOCOMPLETE_WAIT_MS shows as the id. discord.js keeps
+    // each user it fetched, so a later keystroke is answered from memory, also for late fetches.
+    // Matching comes before the cut to 25, so anyone banned can be found by typing their name.
+    let timer: NodeJS.Timeout | undefined;
+    const cutoff = new Promise<void>((resolve) => (timer = setTimeout(resolve, AUTOCOMPLETE_WAIT_MS)));
+    const labelled = await Promise.all(
+      this.engine.appealable().map(async (ban) => {
+        const name = await Promise.race([
+          this.guild.client.users
+            .fetch(ban.userId)
+            .then((u) => u.username)
+            .catch(() => ban.userId),
+          cutoff.then(() => ban.userId),
+        ]);
+        const until = ban.until === null ? "permanent" : `until ${new Date(ban.until).toISOString().slice(0, 10)}`;
+        const others =
+          ban.others === 0
+            ? ""
+            : `; ${ban.others} more ban${ban.others === 1 ? "" : "s"} stay${ban.others === 1 ? "s" : ""}`;
+        return { name: `${name} (case #${ban.caseId}, ${until}${others})`, value: ban.userId };
+      }),
+    ).finally(() => clearTimeout(timer));
+    const choices = labelled
+      .filter((c) => !typed || c.name.toLowerCase().includes(typed))
+      .slice(0, AUTOCOMPLETE_MAX)
+      .map((c) => ({ name: c.name.slice(0, 100), value: c.value }));
     await i.respond(choices);
   }
 
@@ -195,7 +215,7 @@ export class Interactions {
   private async onMessageMenu(i: MessageContextMenuCommandInteraction): Promise<void> {
     const m = i.targetMessage;
     if (m.author.bot) return tell(i, "That's a bot's message.");
-    await this.openFileForm(i, m.author.id, this.drafts.keepEvidence(evidenceFrom(m)), "");
+    await this.openFileForm(i, m.author.id, this.drafts.keepEvidence(evidenceFrom(m), i.user.id), "");
   }
 
   private async onButton(i: ButtonInteraction): Promise<void> {
@@ -254,9 +274,16 @@ export class Interactions {
       previous && previous !== value
         ? `Changed your vote to **${value}**.`
         : `Recorded **${value}**. ${turnout} of ${c.electorate.length} have voted. You can change it until the case closes.`;
-    await i.reply({ content, ...EPHEMERAL });
-    if (settled) await this.court.settle(settled);
-    else await this.court.refresh(c.id);
+    try {
+      await i.reply({ content, ...EPHEMERAL });
+    } finally {
+      // The vote is saved whether or not the reply reached them (Discord drops interactions
+      // it gets no answer to within 3 s), so a case it decided is carried out either way.
+      if (settled) await this.court.settle(settled);
+      // The open card shows only turnout, which a changed or repeated vote leaves as it was;
+      // skipping the edit keeps one person clicking back and forth from flooding Discord.
+      else if (previous === null) await this.court.refresh(c.id);
+    }
   }
 
   // Filing ------------------------------------------------------------------
@@ -287,7 +314,7 @@ export class Interactions {
     await this.file(i, async (members, proposer) => {
       const target = members.find((m) => m.id === targetId);
       if (!target) return { ok: false, reason: "They're not in the server." };
-      const evidence = request.evidence ? await this.resolveEvidence(request.evidence) : null;
+      const evidence = request.evidence ? await this.resolveEvidence(request.evidence, proposer.id) : null;
       return this.engine.fileSanction({ proposer, target, ...request, evidence, members });
     });
   }
@@ -304,8 +331,16 @@ export class Interactions {
       ? await attempt(members, proposer)
       : { ok: false, reason: "I can't find you in the member list." };
     if (!result.ok) return this.refused(i, result);
-    const posted = await this.court.open(result.value);
-    await i.editReply(`Filed case #${posted.id}. ${this.court.link(posted)}`);
+    // The case is filed once the engine has saved it; a card Discord refuses is posted again by the clock.
+    const posted = await this.court.open(result.value).catch((e: unknown) => {
+      logger.error(`could not post the card for case #${result.value.id}`, e);
+      return null;
+    });
+    await i.editReply(
+      posted
+        ? `Filed case #${posted.id}. ${this.court.link(posted)}`
+        : `Filed case #${result.value.id}. Discord didn't take its card just now; it will be posted in the court channel shortly.`,
+    );
   }
 
   private async refused(i: FilingInteraction, r: Refusal): Promise<void> {
@@ -313,13 +348,21 @@ export class Interactions {
     await i.editReply(r.reason);
   }
 
-  /** Evidence kept from a right-click, or fetched by id; falls back to a bare link if the message is gone. */
-  private async resolveEvidence(ref: MessageRef): Promise<Evidence> {
-    const kept = this.drafts.takeEvidence(ref);
+  /**
+   * Evidence the filer kept from a right-click, or fetched by id; falls back to a bare link if
+   * the message is gone. The message ids come back from Discord in the form's custom id, so the
+   * bot copies a message only from a channel the filer can read: the card is public, and the
+   * bot can read channels the filer cannot.
+   */
+  private async resolveEvidence(ref: MessageRef, filerId: string): Promise<Evidence> {
+    const kept = this.drafts.takeEvidence(ref, filerId);
     if (kept) return kept;
     try {
       const channel = await this.guild.channels.fetch(ref.channelId);
-      if (channel?.isTextBased()) return evidenceFrom(await channel.messages.fetch(ref.messageId));
+      const readable = channel
+        ?.permissionsFor(filerId)
+        ?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);
+      if (channel?.isTextBased() && readable) return evidenceFrom(await channel.messages.fetch(ref.messageId));
     } catch {
       /* deleted, or a channel the bot cannot read */
     }

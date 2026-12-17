@@ -3,6 +3,7 @@ import { findStep, stepsFor, type Policy, type Step, type Track } from "../polic
 import type { Store } from "../store.js";
 import {
   laneOf,
+  type BanRecord,
   type CaseRecord,
   type Evidence,
   type Lane,
@@ -41,6 +42,9 @@ export type Effect =
   | { type: "kick"; userId: string }
   | { type: "ban"; userId: string; days: number | null }
   | { type: "unban"; userId: string }
+  /** An appeal passed but another ban, from case `caseId`, keeps the person out. Nothing to do in Discord. */
+  /** caseId is the newest ban that stands; bans lists every one, newest first, when there are two or more. */
+  | { type: "staysBanned"; userId: string; caseId: number; bans?: { caseId: number; until: number | null }[] }
   | { type: "noContact"; aId: string; bId: string; until: number };
 
 export interface Settled {
@@ -171,9 +175,18 @@ export class Engine {
     };
   }
 
-  /** Banned users an appeal could be filed for, newest first. */
-  appealable(): { userId: string; caseId: number; until: number | null }[] {
-    return this.store.activeBans(this.shadow).map((b) => ({ userId: b.userId, caseId: b.caseId, until: b.until }));
+  /**
+   * Banned users an appeal could be filed for, newest ban first, one entry per person. The case
+   * is the person's newest ban, the one fileAppeal picks; `others` counts the bans that would stand.
+   */
+  appealable(): { userId: string; caseId: number; until: number | null; others: number }[] {
+    const byUser = new Map<string, { userId: string; caseId: number; until: number | null; others: number }>();
+    for (const b of this.store.activeBans(this.shadow)) {
+      const seen = byUser.get(b.userId);
+      if (seen) seen.others++;
+      else byUser.set(b.userId, { userId: b.userId, caseId: b.caseId, until: b.until, others: 0 });
+    }
+    return [...byUser.values()];
   }
 
   private isTimedOut(m: MemberInfo): boolean {
@@ -199,10 +212,12 @@ export class Engine {
   private electorate(members: MemberInfo[], proposerId: string, accused: string[]): string[] {
     const recent = this.store.casesSince(this.now() - this.policy.involvementDays * DAY);
     const excluded = new Set([proposerId, ...accused]);
-    return members
+    const ids = members
       .filter((m) => this.isMember(m) && !this.isTimedOut(m) && !excluded.has(m.id))
       .filter((m) => !accused.some((a) => this.involved(m.id, a, recent)))
       .map((m) => m.id);
+    // One entry per person: a repeat would count as a voter who never votes, and as one more who could.
+    return [...new Set(ids)];
   }
 
   // Filing guards -----------------------------------------------------------
@@ -220,6 +235,11 @@ export class Engine {
     return null;
   }
 
+  /** A blank reason would leave the card's Reason field empty, which Discord refuses to post. */
+  private checkReason(reason: string): string | null {
+    return reason.trim() ? null : "Give a reason: say what happened.";
+  }
+
   private checkActionable(m: MemberInfo, what: string): string | null {
     if (m.isBot) return `Bots can't ${what}.`;
     if (m.immune) return `${m.name} is the owner, an admin, or ranks above the bot, so the bot can't act on them.`;
@@ -228,7 +248,9 @@ export class Engine {
 
   private checkLaneFree(lane: Lane, accused: string[], proposerId: string): string | null {
     const open = this.store.openCases().filter((c) => laneOf(c) === lane);
-    const aboutThem = open.find((c) => this.accusedOf(c).some((id) => accused.includes(id)));
+    // An appeal accuses nobody, but it is about the banned person: one open appeal per person.
+    const about = (c: CaseRecord) => (c.kind === "appeal" ? [c.targetId] : this.accusedOf(c));
+    const aboutThem = open.find((c) => about(c).some((id) => accused.includes(id)));
     if (aboutThem) return `There's already an open case about them (case #${aboutThem.id}). Vote on that one.`;
     const mine = open.find((c) => c.proposerId === proposerId);
     if (mine) return `You already have an open case (case #${mine.id}). Wait for it to close.`;
@@ -311,6 +333,7 @@ export class Engine {
       const { proposer, target } = input;
       const early =
         this.checkFilingOpen(proposer) ??
+        this.checkReason(input.reason) ??
         (target.id === proposer.id ? "You can't file a case against yourself." : null) ??
         this.checkActionable(target, "be put on trial");
       if (early) return refuse(early);
@@ -391,6 +414,7 @@ export class Engine {
 
       const problem =
         this.checkFilingOpen(proposer) ??
+        this.checkReason(input.reason) ??
         (a.id === b.id ? "A no-contact order needs two different people." : null) ??
         (proposer.id === a.id || proposer.id === b.id
           ? "A no-contact order has to be proposed by someone outside the feud."
@@ -424,16 +448,26 @@ export class Engine {
     return this.store.tx(() => {
       const { proposer, userId } = input;
       const rule = this.policy.appeal;
-      const closed = this.checkFilingOpen(proposer);
+      const closed = this.checkFilingOpen(proposer) ?? this.checkReason(input.reason);
       if (closed) return refuse(closed);
 
       const ban = this.store.activeBan(userId, this.shadow);
       if (!ban) return refuse("That person doesn't have an active ban from the bot.");
-      const eligibleAt =
-        ban.until === null
-          ? ban.imposedAt + rule.permanentAfterDays * DAY
-          : ban.imposedAt + (ban.until - ban.imposedAt) * rule.afterFractionOfBan;
-      if (this.now() < eligibleAt) return refuse(`This ban can be appealed from ${when(eligibleAt)}.`);
+      const eligibleAt = this.appealableFrom(ban);
+      if (this.now() < eligibleAt) {
+        // An older ban past its own date can't be appealed ahead of the newest; say so, or the
+        // refusal reads as if no ban of theirs could be appealed. A ban whose own appeal failed
+        // recently is not ready either, until that wait is over.
+        const ready = this.store
+          .activeBans(this.shadow)
+          .filter((b) => b.userId === userId && b.caseId !== ban.caseId && this.now() >= this.appealOpensAt(b))
+          .map((b) => `#${b.caseId}`);
+        const which = ready.length === 1 ? `ban from case ${ready[0]}` : `bans from cases ${ready.join(", ")}`;
+        const older = ready.length
+          ? ` The older ${which} could be appealed already, but an appeal is always about the newest ban, so ${ready.length === 1 ? "it comes" : "they come"} after that one.`
+          : "";
+        return refuse(`The ban from case #${ban.caseId} can be appealed from ${when(eligibleAt)}.${older}`);
+      }
 
       const problem =
         this.checkLaneFree("appeal", [userId], proposer.id) ??
@@ -457,6 +491,24 @@ export class Engine {
         input.members,
       );
     });
+  }
+
+  /** When a ban becomes appealable: after a share of a timed ban, or a set number of days for a permanent one. */
+  /** When an appeal of this ban could be filed: its own date, or later if an appeal of it failed recently. */
+  private appealOpensAt(ban: BanRecord): number {
+    const retryAfter = this.policy.appeal.retryAfterFailDays * DAY;
+    const failed = this.store
+      .casesClosedAfter(this.now() - retryAfter)
+      .filter((c) => c.status === "failed" && c.kind === "appeal" && c.appealOf === ban.caseId)
+      .map((c) => c.closedAt! + retryAfter);
+    return Math.max(this.appealableFrom(ban), ...failed);
+  }
+
+  private appealableFrom(ban: BanRecord): number {
+    const rule = this.policy.appeal;
+    return ban.until === null
+      ? ban.imposedAt + rule.permanentAfterDays * DAY
+      : ban.imposedAt + (ban.until - ban.imposedAt) * rule.afterFractionOfBan;
   }
 
   private witnesses(targetId: string): string[] {
@@ -540,7 +592,14 @@ export class Engine {
     const passed = decision === "pass";
     if (!this.store.closeCase(c.id, passed ? "passed" : "failed", this.now())) return null;
     const closed = this.store.getCase(c.id)!;
-    return { case: closed, passed, effects: passed ? this.recordOutcome(closed) : [] };
+    const effects = passed ? this.recordOutcome(closed) : [];
+    this.store.setEffects(c.id, effects);
+    return { case: closed, passed, effects };
+  }
+
+  /** Cases that closed but were never carried out in Discord, because the bot stopped in between. */
+  unacted(): Settled[] {
+    return this.store.unacted().map((u) => ({ case: u.case, passed: u.case.status === "passed", effects: u.effects }));
   }
 
   private recordOutcome(c: CaseRecord): Effect[] {
@@ -552,10 +611,24 @@ export class Engine {
         return [{ type: "noContact", aId: c.targetId, bId: c.partyBId!, until }];
       }
       case "appeal": {
-        this.store.liftBan(c.targetId, now);
-        this.store.cancelScheduled("unban", c.targetId, now);
         if (c.appealOf !== null) this.store.voidStrike(c.appealOf);
-        return [{ type: "unban", userId: c.targetId }];
+        // Lift only the ban that was appealed, if it is still on. Any other ban the person has
+        // stands, and while one does Discord keeps them banned; the result says which one.
+        // That includes a ban imposed again after the appealed one ran out during the vote.
+        const appealed = c.appealOf === null ? null : this.store.activeBanOf(c.appealOf);
+        if (appealed && appealed.shadow !== c.shadow) return [];
+        if (appealed) {
+          this.store.liftBan(appealed.caseId, now);
+          this.store.cancelScheduledOf("unban", appealed.caseId, now);
+        }
+        const standing = this.store.activeBans(c.shadow).filter((b) => b.userId === c.targetId);
+        const other = standing[0];
+        if (other) {
+          const stays: Effect = { type: "staysBanned", userId: c.targetId, caseId: other.caseId };
+          if (standing.length > 1) stays.bans = standing.map((b) => ({ caseId: b.caseId, until: b.until }));
+          return [stays];
+        }
+        return appealed ? [{ type: "unban", userId: c.targetId }] : [];
       }
       case "sanction":
         return this.recordSanction(c);
@@ -607,24 +680,51 @@ export class Engine {
 
   // Housekeeping ------------------------------------------------------------
 
-  /** A scheduled unban came due. Returns the case if the ban was still ours to lift. */
+  /**
+   * The case behind a scheduled unban, if that ban is still active and ours to lift. Writes nothing.
+   * The ban is looked up as it was imposed, live or trial run, whatever the bot runs as now.
+   * A passed appeal whose unban Discord refused is retried from the appeal's case, for as long
+   * as the bot has not banned the person again since.
+   */
+  banToLift(userId: string, caseId: number): CaseRecord | null {
+    const c = this.store.getCase(caseId);
+    if (!c) return null;
+    if (c.kind === "appeal") {
+      return c.status === "passed" && c.targetId === userId && !this.store.activeBan(userId, c.shadow) ? c : null;
+    }
+    const ban = this.store.activeBanOf(caseId);
+    return ban && ban.userId === userId ? c : null;
+  }
+
+  /**
+   * Another active ban on the person, besides the one this case imposed, in the case's mode.
+   * While there is one, lifting this case's ban must not unban them in Discord.
+   */
+  otherBan(userId: string, c: CaseRecord): BanRecord | null {
+    return this.store.activeBans(c.shadow).find((b) => b.userId === userId && b.caseId !== c.id) ?? null;
+  }
+
+  /** A scheduled unban came due and Discord has lifted it. Returns the case if the ban was still ours to lift. */
   liftDueBan(userId: string, caseId: number): CaseRecord | null {
     return this.store.tx(() => {
-      const ban = this.store.activeBan(userId, this.shadow);
-      if (!ban || ban.caseId !== caseId) return null;
-      this.store.liftBan(userId, this.now());
-      return this.store.getCase(caseId);
+      const c = this.banToLift(userId, caseId);
+      if (!c) return null;
+      this.store.liftBan(caseId, this.now());
+      return c;
     });
   }
 
-  /** A ban was lifted outside the bot, for example by hand in Discord. Only live bans are affected. */
+  /**
+   * A ban was lifted outside the bot, for example by hand in Discord. Only live bans are affected.
+   * Discord has one ban per person, so every live ban on record goes, and with it each ban's strike.
+   */
   banLiftedElsewhere(userId: string): void {
     this.store.tx(() => {
-      const ban = this.store.activeBan(userId, false);
-      if (!ban) return;
-      this.store.liftBan(userId, this.now());
-      this.store.cancelScheduled("unban", userId, this.now());
-      this.store.endStrike(ban.caseId, this.now());
+      const bans = this.store.activeBans(false).filter((b) => b.userId === userId);
+      if (!bans.length) return;
+      this.store.liftBans(userId, false, this.now());
+      this.store.cancelScheduled("unban", userId, false, this.now());
+      for (const b of bans) this.store.endStrike(b.caseId, this.now());
     });
   }
 

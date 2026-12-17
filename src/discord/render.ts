@@ -123,6 +123,20 @@ export function effectText(e: Effect, shadow: boolean): string {
       }
       case "unban":
         return [`Unbanned ${mention(e.userId)}`, `Would unban ${mention(e.userId)}`];
+      case "staysBanned": {
+        if (e.bans && e.bans.length > 1) {
+          const list = e.bans.map((b) => `#${b.caseId} (${b.until === null ? "permanent" : `until ${when(b.until)}`})`);
+          const cases = `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+          return [
+            `${mention(e.userId)} stays banned under cases ${cases}`,
+            `${mention(e.userId)} would stay banned under cases ${cases}`,
+          ];
+        }
+        return [
+          `${mention(e.userId)} stays banned under case #${e.caseId}`,
+          `${mention(e.userId)} would stay banned under case #${e.caseId}`,
+        ];
+      }
       case "noContact":
         return [
           `Put ${mention(e.aId)} and ${mention(e.bId)} under a no-contact order until ${when(e.until)}`,
@@ -177,9 +191,26 @@ export function logLine(c: CaseRecord, policy: Policy, tally: Tally, effects: Ef
   return [head, ...effects.map((e) => effectText(e, c.shadow)), ...notes].join(" ");
 }
 
-export function unbanLogLine(caseId: number, userId: string, shadow: boolean, notes: string[]): string {
+export function unbanLogLine(caseId: number, userId: string, shadow: boolean, notes: string[], appeal = false): string {
   const verb = shadow ? "would have lifted" : "lifted";
-  return [`Case #${caseId}: ${verb} ${mention(userId)}'s ban, time served.`, ...notes].join(" ");
+  const why = appeal ? "as the appeal decided" : "time served";
+  return [`Case #${caseId}: ${verb} ${mention(userId)}'s ban, ${why}.`, ...notes].join(" ");
+}
+
+export function unbanRetryLogLine(caseId: number, userId: string, retryAt: number, notes: string[]): string {
+  return [
+    `Case #${caseId}: ${mention(userId)}'s ban is due to lift but Discord refused.`,
+    ...notes,
+    `Trying again ${when(retryAt, "R")}.`,
+  ].join(" ");
+}
+
+/** When a timed ban can be appealed, as policy.appeal.afterFractionOfBan says: "once half the time has passed". */
+function appealShare(policy: Policy, of: "time" | "ban"): string {
+  const f = policy.appeal.afterFractionOfBan;
+  if (f === 0) return "at any time";
+  const share = f === 0.5 ? "half" : `${Math.round(f * 1000) / 10}% of`;
+  return `once ${share} the ${of} has passed`;
 }
 
 export function dmForEffect(e: Effect, c: CaseRecord, policy: Policy, guildName: string): string | null {
@@ -197,10 +228,11 @@ export function dmForEffect(e: Effect, c: CaseRecord, policy: Policy, guildName:
       const appeal =
         e.days === null
           ? `Any member can propose lifting it with /appeal after ${policy.appeal.permanentAfterDays} days.`
-          : "Any member can propose lifting it with /appeal once half the time has passed.";
+          : `Any member can propose lifting it with /appeal ${appealShare(policy, "time")}.`;
       return `${head}\n\nYou're banned ${e.days === null ? "permanently" : `for ${e.days} days`}. ${appeal}`;
     }
     case "unban":
+    case "staysBanned":
     case "noContact":
       return null;
   }
@@ -300,7 +332,7 @@ export function helpText(policy: Policy, rules: string[], shadow: boolean): stri
     `**Newcomers** (under ${policy.memberMinDays} days):\n${newcomerSteps.join("\n")}`,
     `**Voice.** For something that happened in voice, the person filing must have been in the channel in the last ${policy.witnessWindowMinutes} minutes, and some yes votes must come from people who were there too. Nothing is recorded.`,
     `**Feuds.** After A files against B, B can't file against A for ${policy.retaliationLockHours}h, but can post a statement. Someone outside a feud can propose a ${policy.noContact.days} day no-contact order with \`/nocontact\`.`,
-    `**Bans** can be appealed with \`/appeal\` by any member once half the ban has passed (${policy.appeal.permanentAfterDays} days for permanent). \`/record\` shows anyone's strikes. \`/status\` shows open cases.`,
+    `**Bans** can be appealed with \`/appeal\` by any member ${appealShare(policy, "ban")} (${policy.appeal.permanentAfterDays} days for permanent). \`/record\` shows anyone's strikes. \`/status\` shows open cases.`,
     `**Brake.** More than ${policy.breaker.maxCasesPerHour} cases in an hour pauses filing for ${policy.breaker.pauseMinutes} minutes.`,
     rules.length ? `**Rules:** ${rules.join(" · ")}` : null,
   ]

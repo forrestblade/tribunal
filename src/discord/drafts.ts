@@ -15,7 +15,7 @@ export interface DraftReason {
 export class Drafts {
   /** Keyed by the id of the bot's reply that carries the button. */
   readonly reasons: TtlMap<string, DraftReason>;
-  /** Keyed by channel:message. */
+  /** Keyed by owner:channel:message, so only the person who right-clicked can file with it. */
   private readonly evidence: TtlMap<string, Evidence>;
 
   constructor(now: () => number = Date.now) {
@@ -23,13 +23,13 @@ export class Drafts {
     this.evidence = new TtlMap(DRAFT_TTL, now);
   }
 
-  keepEvidence(e: Evidence): MessageRef {
-    this.evidence.set(`${e.channelId}:${e.messageId}`, e);
+  keepEvidence(e: Evidence, ownerId: string): MessageRef {
+    this.evidence.set(`${ownerId}:${e.channelId}:${e.messageId}`, e);
     return { channelId: e.channelId, messageId: e.messageId };
   }
 
-  takeEvidence(ref: MessageRef): Evidence | undefined {
-    return this.evidence.take(`${ref.channelId}:${ref.messageId}`);
+  takeEvidence(ref: MessageRef, ownerId: string): Evidence | undefined {
+    return this.evidence.take(`${ownerId}:${ref.channelId}:${ref.messageId}`);
   }
 
   sweep(): void {

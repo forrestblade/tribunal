@@ -1,6 +1,7 @@
 // Applies the engine's effects to Discord. The only file that kicks, bans or times anyone out.
 import { DiscordAPIError, RESTJSONErrorCodes, type Guild, type GuildMember } from "discord.js";
 import type { Effect } from "../engine/engine.js";
+import { when } from "../format.js";
 import { errorMessage } from "../logger.js";
 import type { Policy } from "../policy.js";
 import type { Store } from "../store.js";
@@ -8,31 +9,34 @@ import type { CaseRecord } from "../types.js";
 import { dmForEffect } from "./render.js";
 
 const MIN = 60_000;
+/** How long to wait before asking Discord again for an unban it refused. */
+export const UNBAN_RETRY_MS = 60 * MIN;
 
 /** Effects aimed at one person that the bot carries out directly. */
-type Punishment = Exclude<Effect, { type: "noContact" | "unban" }>;
+type Punishment = Exclude<Effect, { type: "noContact" | "unban" | "staysBanned" }>;
 
 export interface ActionsOptions {
   guild: Guild;
   store: Store;
   policy: Policy;
-  /** In a trial run nothing is applied, but the accused is still told what would have happened. */
-  shadow: boolean;
   now?: () => number;
 }
 
+/**
+ * Each case is carried out the way it was filed: a trial-run case (`c.shadow`) is never
+ * applied, even if the server has gone live since, and a live case is, even if the server
+ * has gone back to a trial run. The card and the log already describe a case that way.
+ */
 export class Actions {
   private readonly guild: Guild;
   private readonly store: Store;
   private readonly policy: Policy;
-  private readonly shadow: boolean;
   private readonly now: () => number;
 
   constructor(o: ActionsOptions) {
     this.guild = o.guild;
     this.store = o.store;
     this.policy = o.policy;
-    this.shadow = o.shadow;
     this.now = o.now ?? Date.now;
   }
 
@@ -53,9 +57,16 @@ export class Actions {
     const reason = this.auditReason(c);
     switch (e.type) {
       case "noContact":
+      case "staysBanned":
         return [];
-      case "unban":
-        return this.unban(e.userId, reason);
+      case "unban": {
+        // The appeal has already lifted the ban on record; if Discord refuses, the clock asks again.
+        const { lifted, notes } = await this.liftBan(e.userId, c);
+        if (lifted) return notes;
+        const retryAt = this.now() + UNBAN_RETRY_MS;
+        this.store.schedule("unban", e.userId, c.id, retryAt);
+        return [...notes, `Trying again ${when(retryAt, "R")}.`];
+      }
       case "warn":
       case "cooloff":
       case "timeout":
@@ -63,7 +74,7 @@ export class Actions {
       case "ban": {
         // Tell them first: after a kick or ban the bot usually cannot DM them.
         const notes = await this.notify(e, c);
-        if (this.shadow) return notes;
+        if (c.shadow) return notes;
         return [...notes, ...(await this.punish(e, c, reason))];
       }
     }
@@ -71,7 +82,7 @@ export class Actions {
 
   /** Timeouts owed to someone who left before they could be applied. */
   async applyOwed(member: GuildMember): Promise<void> {
-    if (this.shadow) return;
+    // Only live cases leave owed timeouts behind.
     for (const p of this.store.pending(member.id, "timeout")) {
       if (!this.store.takePending(p.id)) continue;
       await member
@@ -81,13 +92,13 @@ export class Actions {
   }
 
   private auditReason(c: CaseRecord): string {
-    return `Tribunal case #${c.id}${c.rule ? `: ${c.rule}` : ""} (${this.shadow ? "trial run" : "voted"})`;
+    return `Tribunal case #${c.id}${c.rule ? `: ${c.rule}` : ""} (${c.shadow ? "trial run" : "voted"})`;
   }
 
   private async notify(e: Punishment, c: CaseRecord): Promise<string[]> {
     const text = dmForEffect(e, c, this.policy, this.guild.name);
     if (!text) return [];
-    const prefix = this.shadow ? "Trial run, nothing is applied yet, but this is what the vote decided.\n\n" : "";
+    const prefix = c.shadow ? "Trial run, nothing is applied yet, but this is what the vote decided.\n\n" : "";
     const sent = await this.dm(e.userId, prefix + text);
     return sent ? [] : ["Could not DM them (DMs closed)."];
   }
@@ -125,16 +136,20 @@ export class Actions {
     return [];
   }
 
-  private async unban(userId: string, reason: string): Promise<string[]> {
-    if (this.shadow) return [];
+  /**
+   * Lift a ban in Discord. `lifted` is false only when Discord refused and it is worth trying
+   * again; a ban that is already gone counts as lifted. Trial-run cases lift nothing.
+   */
+  async liftBan(userId: string, c: CaseRecord): Promise<{ lifted: boolean; notes: string[] }> {
+    if (c.shadow) return { lifted: true, notes: [] };
     try {
-      await this.guild.members.unban(userId, reason);
-      return [];
+      await this.guild.members.unban(userId, this.auditReason(c));
+      return { lifted: true, notes: [] };
     } catch (err) {
       if (err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownBan) {
-        return ["They were not banned in Discord any more."];
+        return { lifted: true, notes: ["They were not banned in Discord any more."] };
       }
-      return [`Could not unban: ${errorMessage(err)}`];
+      return { lifted: false, notes: [`Could not unban: ${errorMessage(err)}`] };
     }
   }
 

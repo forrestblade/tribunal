@@ -43,8 +43,7 @@ function fakeGuild(opts: { memberPresent?: boolean; dmFails?: boolean } = {}) {
   return { guild: guild as unknown as Guild, calls, member };
 }
 
-const actions = (guild: Guild, store = new Store(":memory:"), shadow = false) =>
-  new Actions({ guild, store, policy: P, shadow, now });
+const actions = (guild: Guild, store = new Store(":memory:")) => new Actions({ guild, store, policy: P, now });
 
 describe("Actions", () => {
   it("DMs first, then bans", async () => {
@@ -89,12 +88,13 @@ describe("Actions", () => {
     expect(timeout).toHaveBeenCalledWith(3_600_000, expect.stringContaining("case #3"));
   });
 
-  it("in a trial run it only DMs", async () => {
+  it("for a trial-run case it only DMs", async () => {
+    const trial = { ...c, shadow: true };
     const { guild, calls } = fakeGuild();
-    await actions(guild, new Store(":memory:"), true).apply({ type: "ban", userId: "T", days: null }, c);
+    await actions(guild).apply({ type: "ban", userId: "T", days: null }, trial);
     expect(calls).toEqual(["dm"]);
     const second = fakeGuild();
-    await actions(second.guild, new Store(":memory:"), true).apply({ type: "unban", userId: "T" }, c);
+    await actions(second.guild).apply({ type: "unban", userId: "T" }, trial);
     expect(second.calls).toEqual([]);
   });
 
@@ -125,5 +125,33 @@ describe("Actions", () => {
     );
     const notes = await actions(guild).apply({ type: "unban", userId: "T" }, c);
     expect(notes).toEqual(["They were not banned in Discord any more."]);
+  });
+
+  it("schedules the unban again an hour later when Discord refuses it", async () => {
+    const { guild } = fakeGuild();
+    (guild.members.unban as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("Service Unavailable"));
+    const store = new Store(":memory:");
+    const notes = await actions(guild, store).apply({ type: "unban", userId: "T" }, c);
+    const retryAt = now() + 60 * 60_000;
+    expect(notes).toEqual(["Could not unban: Service Unavailable", `Trying again <t:${retryAt / 1000}:R>.`]);
+    expect(store.dueScheduled(retryAt - 1)).toEqual([]);
+    expect(store.dueScheduled(retryAt)).toMatchObject([{ kind: "unban", userId: "T", caseId: c.id }]);
+  });
+
+  it("lifts nothing in Discord for a trial-run case and calls it done", async () => {
+    const { guild, calls } = fakeGuild();
+    const store = new Store(":memory:");
+    expect(await actions(guild, store).liftBan("T", { ...c, shadow: true })).toEqual({ lifted: true, notes: [] });
+    expect(await actions(guild, store).apply({ type: "unban", userId: "T" }, { ...c, shadow: true })).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(store.dueScheduled(now() + 1e12)).toEqual([]);
+  });
+
+  it("does nothing in Discord for staysBanned and noContact", async () => {
+    const { guild, calls } = fakeGuild();
+    const a = actions(guild);
+    expect(await a.apply({ type: "staysBanned", userId: "T", caseId: 1 }, c)).toEqual([]);
+    expect(await a.apply({ type: "noContact", aId: "T", bId: "U", until: 1 }, c)).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

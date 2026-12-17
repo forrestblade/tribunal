@@ -4,7 +4,23 @@
 
 A Discord bot that lets a small server moderate itself by vote. Anyone who has been around long enough can put a punishment to a vote; the server decides; the bot carries it out, logs it, and undoes it when the time is up. There are no moderators in the loop. The design assumes a tight-knit server of a few dozen people where the main problems are friction between regulars and the occasional outsider, and voice chat is where most of it happens.
 
-Built for one server at a time. TypeScript, discord.js 14, SQLite through `node:sqlite`, no other runtime dependencies.
+Built for one server at a time. TypeScript, discord.js 14 and zod, SQLite through Node's built-in `node:sqlite`; no other runtime dependencies.
+
+## Quick start
+
+With Node.js 22.16+ and a bot already created in the Discord Developer Portal (Server Members Intent on; [Setup](#setup) has the clicks):
+
+```sh
+git clone https://github.com/forrestblade/tribunal.git && cd tribunal
+npm ci && npm run build
+cp config.example.json config.json   # paste your application, server and channel ids
+npm run invite                       # open the link, add the bot, then drag its role up
+export DISCORD_TOKEN=...             # your bot token
+npm run register                     # once, and again after changing steps or rules
+npm start                            # starts in trial-run mode: it records votes but punishes nobody
+```
+
+Type `/help` in the server to check it answers.
 
 ## How it works
 
@@ -34,11 +50,23 @@ Built for one server at a time. TypeScript, discord.js 14, SQLite through `node:
 
 **Feuds.** After A files against B, B can't file against A for 24 hours, but can post a statement on the case with the Statement button. Someone outside a feud can propose a 7 day **no-contact order** with `/nocontact`: the bot removes replies and mentions between the two and moves whoever joins the other's voice channel. 4 yes, 2/3, 2 hours.
 
-**Appeals.** Any member can propose lifting a ban with `/appeal` once half of it has passed (30 days for a permanent ban). 5 yes, majority, 24 hours. If it passes the ban is lifted and the strike voided. A failed appeal can't be retried for 30 days. The banned person isn't in the server, so the bot DMs them the result and how appeals work before it bans them.
+**Appeals.** Any member can propose lifting a ban with `/appeal` once half of it has passed (30 days for a permanent ban). 5 yes, majority, 24 hours. If it passes the ban is lifted and the strike voided (if that ban ran out during the vote and the person was banned again, only the old strike is voided); if Discord refuses the unban, the bot asks again every hour. When the person has another ban from the bot, that one stands: lifting a ban, by appeal or because it ran out, then leaves them banned in Discord, and the appeal's result says which case keeps them out. An appeal is about one ban, the person's newest: `/appeal` lists each banned person once, naming that ban's case and how many more bans stay, and each of those needs its own appeal after it (a refused `/appeal` says so when an older ban is already past its date). A person has at most one open appeal, and a failed appeal can't be retried for 30 days. The banned person isn't in the server, so the bot DMs them the result and how appeals work before it bans them.
 
 **Guardrails.** One open case per person per lane (cool-offs run alongside regular cases). After a failed vote the same punishment can't be proposed against the same person for 24 hours (30 minutes for cool-offs). More than 5 cases in an hour pauses filing for an hour. A case that couldn't pass with the voters available is refused with the reason. Every action carries the case number in Discord's audit log.
 
-**Trial run.** With `"shadow": true` in the config everything works, strikes and ladders included, but nothing is applied to anyone. Run that for a couple of weeks, read the log, adjust the numbers, then set it to `false`.
+**Trial run.** With `"shadow": true` in the config everything works, strikes and ladders included, but nothing is applied to anyone. Run that for a couple of weeks, read the log, adjust the numbers, then set it to `false`. Each case is carried out the way it was filed: a trial-run vote still open when you switch stays a trial run, and a live ban still lifts on time if you switch back.
+
+## A case, start to finish
+
+A server of 15 regulars, default policy, live mode. Ana thinks Ben has been needling people all evening and Ben has a clean record.
+
+1. Ana types `/case who:@Ben punishment:Warning reason:"kept baiting people in #general" rule:"Be decent to each other"`. A clean record means a warning is the highest step she can ask for; `/case ... punishment:Timeout 24h` would be refused with "Ben is at level 0, so the most a case can ask for is Warning".
+2. The engine freezes the voter list: the 13 people who are neither Ana nor Ben and are past their first 14 days. It needs 3 yes votes and a majority of votes cast, within 30 minutes.
+3. A card appears in the court channel with Yes and No. It shows turnout ("6 of 13 have voted"), not the count.
+4. At the 30 minute mark there are 4 yes and 2 no. 4 is at least 3 and more than half of 6, so it passes. It didn't close earlier because 7 people still hadn't voted, and 7 more no votes could still have sunk it.
+5. The bot DMs Ben the warning, records a level 1 strike, updates the card with the result and every voter's name, and writes a line to the log channel. `/record @Ben` now shows level 1, and the next case against him can ask for a 1 hour timeout. After 30 clean days he drops back to level 0.
+
+In trial-run mode the same thing happens, except the bot's DM tells Ben what would have happened and the strike lives in the trial-run records, apart from live ones.
 
 ## Commands
 
@@ -56,6 +84,8 @@ Built for one server at a time. TypeScript, discord.js 14, SQLite through `node:
 
 ## Setup
 
+You need Node.js 22.16 or newer (`node --version`), npm and git, and a Discord server where you can add bots.
+
 ### 1. Create the bot in Discord
 
 1. Go to the [Developer Portal](https://discord.com/developers/applications), **New Application**, name it.
@@ -63,50 +93,166 @@ Built for one server at a time. TypeScript, discord.js 14, SQLite through `node:
 3. **General Information**: copy the **Application ID**.
 4. In Discord, turn on Developer Mode (Settings > Advanced), then right-click the server, the court channel and the log channel and **Copy ID** for each. The court channel is where cards are posted and everyone votes; the log channel gets results. They can be the same channel.
 
-### 2. Configure
+### 2. Install and configure
 
 ```sh
 git clone https://github.com/forrestblade/tribunal.git && cd tribunal
 npm ci
-cp config.example.json config.json   # fill in the ids and your rules; leave "shadow": true
-export DISCORD_TOKEN=...             # or put "token" in config.json
 npm run build
-npm run invite                       # prints the invite link
+cp config.example.json config.json   # paste the four ids and your rules; leave "shadow": true
+npm run invite                       # prints the invite link; needs the ids, not the token
 ```
 
-Open the link and add the bot to the server. It asks for exactly: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Timeout Members, Kick Members, Ban Members, Move Members. Never give it Administrator.
+The bot refuses to start while any id is still the `000000000000000000` placeholder, and it says which one.
 
-Then in **Server Settings > Roles**, drag the bot's role **above** every role it should be able to act on. People above it are immune, and `/record` says so.
+Open the invite link and add the bot to the server. It asks for exactly: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Timeout Members, Kick Members, Ban Members, Move Members. Never give it Administrator.
+
+Then in **Server Settings > Roles**, drag the bot's role **above** every role it should be able to act on. People at or above it are immune, and `/record` says so.
+
+### 3. Register the commands and start
 
 ```sh
-npm run register                     # registers the slash commands on your server
-npm start
+export DISCORD_TOKEN=...             # the token from step 1
+npm run register                     # registers the slash commands and right-click menus on your server
+npm start                            # logs "ready as <bot> in <server>; TRIAL RUN (shadow)"
 ```
 
-Run `npm run register` again whenever you change the steps or the rules in `config.json`.
+`export` lasts as long as that terminal. To keep the token, put `"token": "..."` in `config.json` instead (git ignores that file); `DISCORD_TOKEN` wins when both are set. Run `npm run register` again whenever you change the steps or the rules in `config.json`, then restart the bot.
 
-### 3. Run it somewhere
+Check it works: type `/help` in the server. It answers privately with the ladder and your rules. `/status` says "trial run" until you set `"shadow": false` and restart.
 
-`deploy/gcp.md` walks through a free-tier Google Cloud VM with a systemd service, hardening, and nightly SQLite snapshots. `deploy/install.sh` does the install and updates.
+### 4. Run it somewhere
+
+`deploy/gcp.md` walks through a free-tier Google Cloud VM with a systemd service, hardening, and nightly SQLite snapshots. `deploy/install.sh` does the install and updates on any Debian or Ubuntu machine with systemd; on first run it prints the remaining steps.
+
+### npm scripts
+
+| Script                              | What                                                                       |
+| ----------------------------------- | -------------------------------------------------------------------------- |
+| `npm run build`                     | Compiles `src/` to `dist/`. The other scripts run `dist/`, so build first. |
+| `npm run invite`                    | Prints the invite link with the permissions above                          |
+| `npm run register`                  | Registers the slash commands and menus on the server in `config.json`      |
+| `npm start`                         | Runs the bot in the foreground. Ctrl-C stops it cleanly.                   |
+| `npm run backup`                    | Writes a consistent snapshot to `data/backups/tribunal-YYYY-MM-DD.db`      |
+| `npm run backup -- path/to/copy.db` | The same, to a path you choose. Safe while the bot is running.             |
+| `npm run check`                     | Typecheck, lint and tests                                                  |
+
+Every script reads `./config.json`, or the file in `TRIBUNAL_CONFIG` (`TRIBUNAL_CONFIG=/etc/tribunal.json npm start`).
+
+### When something is wrong
+
+| You see                                                           | Why, and the fix                                                                                                               |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `could not read config.json`                                      | No config in the current directory. `cp config.example.json config.json`, or set `TRIBUNAL_CONFIG`.                            |
+| `config.json: invalid config: guildId: still the placeholder ...` | Paste the real id from **Copy ID**.                                                                                            |
+| `... Unrecognized key: "memberMinDay"`                            | A typo in a key name. Every key is listed below; unknown keys stop the bot rather than being ignored.                          |
+| `set DISCORD_TOKEN in the environment or "token" in config.json`  | `register` and `start` need the token; `invite` and `backup` don't.                                                            |
+| `courtChannelId ... is not a text channel I can post in`          | The id is a voice channel or a category. Use a text channel's id.                                                              |
+| An error about disallowed or privileged intents at start          | **Server Members Intent** is off in the Developer Portal (step 1.2).                                                           |
+| `Missing Access` from `npm run register`                          | The bot isn't in the server yet, or was invited without the `applications.commands` scope. Use the link from `npm run invite`. |
+| A case is refused with "can't act on them"                        | The person is the owner, an admin, or at or above the bot's role. Move the bot's role up.                                      |
+| `no database at data/tribunal.db yet; start the bot first`        | `npm run backup` copies the database `npm start` creates; there is nothing to copy before the first start.                     |
 
 ## Configuration
 
-`config.json`:
+`config.json` is plain JSON. Only the four ids are required; everything else has a default. Unknown keys are an error.
 
-| Key                                                          | What                                                                       |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `applicationId`, `guildId`, `courtChannelId`, `logChannelId` | Ids from the setup above                                                   |
-| `token`                                                      | Bot token, if not using the `DISCORD_TOKEN` environment variable           |
-| `shadow`                                                     | `true` for a trial run, `false` to act. Default `true`                     |
-| `rules`                                                      | Short rule names shown as a menu when filing, up to 25                     |
-| `databasePath`                                               | Default `data/tribunal.db`                                                 |
-| `policy`                                                     | Any subset of the policy in `src/policy.ts`, deep-merged over the defaults |
+| Key              | Default                                                                             | What                                                                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `applicationId`  | required                                                                            | Application ID from the Developer Portal                                                                                                      |
+| `guildId`        | required                                                                            | The one server this bot serves                                                                                                                |
+| `courtChannelId` | required                                                                            | Text channel for vote cards. Members need to see it and press buttons there.                                                                  |
+| `logChannelId`   | required                                                                            | Text channel for results. Can be the court channel.                                                                                           |
+| `token`          | none                                                                                | Bot token, used when `DISCORD_TOKEN` is unset or empty                                                                                        |
+| `shadow`         | `true`                                                                              | `true` for a trial run (record everything, act on nothing), `false` to act                                                                    |
+| `rules`          | `["Be decent to each other", "No spam", "No slurs or harassment", "Keep it legal"]` | Short rule names shown as a menu when filing, 1 to 100 characters each, not blank, no repeats, at most 24 (the menu adds "Other" as the 25th) |
+| `databasePath`   | `"data/tribunal.db"`                                                                | SQLite file, relative to the directory the bot starts in. The folder is created if missing.                                                   |
+| `policy`         | `{}`                                                                                | Changes to the rules of the game, merged over the defaults below                                                                              |
 
-Everything in the ladder is configurable. Example, a gentler server:
+### Policy
+
+`policy` holds only what you want to change. Nested objects such as `breaker` or `appeal` merge key by key, so `"breaker": { "maxCasesPerHour": 3 }` keeps the default pause. A step list (`memberSteps`, `newcomerSteps`) replaces the default list whole. The merged policy is checked at startup and the bot refuses to start on a bad value, naming it. The defaults live in `src/policy.ts`; this table is tested against them.
+
+| Key                               | Default        | What                                                                                                             |
+| --------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `memberMinDays`                   | `14`           | Days since first joining before someone is a member: can file and vote. Under it they are on the newcomer track. |
+| `strikeWindowDays`                | `90`           | A strike is forgotten this many days after its punishment ends                                                   |
+| `decayDays`                       | `30`           | The level drops one step for every this many clean days after the last punishment ends                           |
+| `involvementDays`                 | `7`            | Filing against someone, or being filed against by them, keeps you off their votes this long                      |
+| `retaliationLockHours`            | `24`           | After A files against B, B can't file against A for this long                                                    |
+| `witnessWindowMinutes`            | `30`           | Voice witnesses are people who shared a voice channel with the accused this long before the case                 |
+| `voiceRetentionDays`              | `7`            | How long the who-was-in-voice log is kept                                                                        |
+| `breaker.maxCasesPerHour`         | `5`            | Cases filed in an hour before filing pauses                                                                      |
+| `breaker.pauseMinutes`            | `60`           | How long filing pauses                                                                                           |
+| `noContact.days`                  | `7`            | How long a no-contact order lasts, at most 3650 (10 years)                                                       |
+| `noContact.yes`                   | `4`            | Yes votes needed                                                                                                 |
+| `noContact.share`                 | `"two-thirds"` | Share of votes cast that must be yes                                                                             |
+| `noContact.windowMinutes`         | `120`          | Voting window                                                                                                    |
+| `noContact.retryAfterFailMinutes` | `1440`         | Wait after a failed vote before the same pair can be proposed again                                              |
+| `appeal.afterFractionOfBan`       | `0.5`          | A temporary ban can be appealed once this fraction of it has passed                                              |
+| `appeal.permanentAfterDays`       | `30`           | A permanent ban can be appealed after this many days                                                             |
+| `appeal.retryAfterFailDays`       | `30`           | Wait after a failed appeal before the same ban can be appealed again                                             |
+| `appeal.yes`                      | `5`            | Yes votes needed                                                                                                 |
+| `appeal.share`                    | `"majority"`   | Share of votes cast that must be yes                                                                             |
+| `appeal.windowMinutes`            | `1440`         | Voting window                                                                                                    |
+| `memberSteps`                     | the ladder     | The member track: the table under "The ladder" above, in order                                                   |
+| `newcomerSteps`                   | three steps    | The newcomer track: `cooloff`, `kick`, `ban`                                                                     |
+
+Shares: `"majority"` is more yes than no, `"two-thirds"` is at least 2/3 of votes cast, `"three-quarters"` at least 3/4. The yes count and the share must both be met.
+
+Each step in `memberSteps` and `newcomerSteps` has every one of these fields:
+
+| Field                   | What                                                                                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                    | Lowercase letters, digits and dashes, once per track. Stable: used in commands and the database, so keep it when you change numbers.                                                                                                              |
+| `label`                 | Shown in menus and on cards, 1 to 40 characters, not blank                                                                                                                                                                                        |
+| `level`                 | Ladder level, 1 or more. A case can ask for at most one level above the person's current one. `null` is outside the ladder: no strike.                                                                                                            |
+| `punishment`            | One of `{ "type": "cooloff", "minutes": 10 }`, `{ "type": "warn" }`, `{ "type": "timeout", "minutes": 60 }` (at most 40320, Discord's 28 days), `{ "type": "kick" }`, `{ "type": "ban", "days": 30 }` (at most 3650; `"days": null` is permanent) |
+| `yes`                   | Yes votes needed, not counting the person who filed                                                                                                                                                                                               |
+| `share`                 | As above                                                                                                                                                                                                                                          |
+| `windowMinutes`         | Voting window, 1 to 46080 (32 days)                                                                                                                                                                                                               |
+| `witnessYes`            | Yes votes that must come from voice witnesses when the case is about voice                                                                                                                                                                        |
+| `closeOnThreshold`      | `true` passes the moment `yes` and the share are met; `false` waits until the result can't change or the window ends                                                                                                                              |
+| `retryAfterFailMinutes` | Wait after a failed vote before the same step can be proposed against the same person                                                                                                                                                             |
+
+At least one track needs a step with id `"cooloff"`. The two tracks together can use at most 25 different ids, the most Discord's punishment menu holds. After changing steps, run `npm run register` so the menus match.
+
+### Examples
+
+The smallest working `config.json` (token from `DISCORD_TOKEN`, trial run, default rules and policy):
+
+```json
+{
+  "applicationId": "1180000000000000001",
+  "guildId": "1180000000000000002",
+  "courtChannelId": "1180000000000000003",
+  "logChannelId": "1180000000000000003"
+}
+```
+
+A small server of about ten regulars, live, with its own rules, where three yes votes are hard to come by at night: lower bars, longer windows, a stricter brake.
+
+```json
+{
+  "applicationId": "1180000000000000001",
+  "guildId": "1180000000000000002",
+  "courtChannelId": "1180000000000000003",
+  "logChannelId": "1180000000000000004",
+  "shadow": false,
+  "rules": ["Be kind", "No spoilers outside #spoilers", "No self-promotion"],
+  "policy": {
+    "memberMinDays": 7,
+    "breaker": { "maxCasesPerHour": 3 },
+    "appeal": { "yes": 3 },
+    "noContact": { "yes": 3, "windowMinutes": 480 }
+  }
+}
+```
+
+A gentler ladder that stops at a 24 hour timeout (no bans by vote for members). The `policy` part only:
 
 ```json
 "policy": {
-  "memberMinDays": 7,
   "breaker": { "maxCasesPerHour": 3, "pauseMinutes": 120 },
   "memberSteps": [
     { "id": "cooloff", "label": "Cool-off 10 min", "level": null, "punishment": { "type": "cooloff", "minutes": 10 }, "yes": 3, "share": "majority", "windowMinutes": 3, "witnessYes": 2, "closeOnThreshold": true, "retryAfterFailMinutes": 30 },
@@ -116,14 +262,14 @@ Everything in the ladder is configurable. Example, a gentler server:
 }
 ```
 
-Step ids are stable names used in commands and the database; keep them when you change numbers. Timeouts cap at 28 days (Discord's limit). A `ban` with `"days": null` is permanent.
+Every example in this README is loaded by the tests (`test/readme.test.ts`).
 
 ## Development
 
 ```sh
 npm ci
 npm run check       # typecheck, lint (eslint + prettier), tests
-npm test            # 95 tests: rules engine, store, rendering, Discord actions, no-contact guard, the bot through fake Discord objects
+npm test            # 258 tests: rules engine, store, rendering, Discord actions, no-contact guard, config, the deploy script, the README itself, the bot through fake Discord objects, and seeded random configs and votes
 npm run build
 ```
 
@@ -140,8 +286,10 @@ Layout:
   - `no-contact.ts` enforces no-contact orders from mention and voice events
   - `mentions.ts` the `@bot @them ...` entry point
   - `forms.ts`, `custom-ids.ts`, `render.ts`, `commands.ts`, `members.ts`, `drafts.ts`
+- `src/config.ts` reads and checks `config.json`; `src/cli.ts` turns any failure into one log line
 - `src/format.ts`, `logger.ts`, `ttl-map.ts` small shared pieces
-- `src/index.ts`, `register.ts`, `invite.ts`, `backup.ts` entrypoints
+- `src/index.ts`, `register.ts`, `invite.ts` (with `invite-url.ts`), `backup.ts` entrypoints
+- `test/fake-discord.ts` a fake guild, channels and interactions for driving the bot without a token; `test/readme.test.ts` keeps this README's examples, defaults and permission list honest
 
 ## Design notes
 

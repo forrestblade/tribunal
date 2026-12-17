@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { Effect } from "./engine/engine.js";
 import type { Session } from "./engine/witness.js";
 import type {
   BanRecord,
@@ -118,6 +119,13 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (case_id, user_id)
   );
   CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `,
+  // What a closed case decided, and when that was carried out in Discord, so a crash in between
+  // is finished at the next start. Cases closed before this column existed count as carried out.
+  `
+  ALTER TABLE cases ADD COLUMN effects TEXT;
+  ALTER TABLE cases ADD COLUMN acted_at INTEGER;
+  UPDATE cases SET acted_at = closed_at WHERE status != 'open';
   `,
 ];
 
@@ -361,6 +369,28 @@ export class Store {
     return r.changes === 1;
   }
 
+  /** Record what a case decided, in the transaction that closes it. */
+  setEffects(id: number, effects: Effect[]): void {
+    this.run("UPDATE cases SET effects = ? WHERE id = ?", JSON.stringify(effects), id);
+  }
+
+  /** Note that a closed case has been carried out in Discord. */
+  markActed(id: number, at: number): void {
+    this.run("UPDATE cases SET acted_at = ? WHERE id = ? AND acted_at IS NULL", at, id);
+  }
+
+  /** Whether a closed case has been carried out in Discord. */
+  acted(id: number): boolean {
+    return num(this.get("SELECT acted_at FROM cases WHERE id = ?", id)?.acted_at) !== null;
+  }
+
+  /** Closed cases whose outcome was never carried out, oldest first, with what they decided. */
+  unacted(): { case: CaseRecord; effects: Effect[] }[] {
+    return this.all("SELECT * FROM cases WHERE status != 'open' AND acted_at IS NULL ORDER BY closed_at, id").map(
+      (r) => ({ case: toCase(r), effects: r.effects ? json<Effect[]>(r.effects) : [] }),
+    );
+  }
+
   setCaseMessage(id: number, channelId: string, messageId: string): void {
     this.run("UPDATE cases SET channel_id = ?, message_id = ? WHERE id = ?", channelId, messageId, id);
   }
@@ -442,8 +472,25 @@ export class Store {
     ).map(toBan);
   }
 
-  liftBan(userId: string, at: number): void {
-    this.run("UPDATE bans SET lifted_at = ? WHERE user_id = ? AND lifted_at IS NULL", at, userId);
+  /** The ban a case imposed, if it is still active. */
+  activeBanOf(caseId: number): BanRecord | null {
+    const r = this.get("SELECT * FROM bans WHERE case_id = ? AND lifted_at IS NULL", caseId);
+    return r ? toBan(r) : null;
+  }
+
+  /** Lift the ban one case imposed. Other bans on the same person stay. */
+  liftBan(caseId: number, at: number): void {
+    this.run("UPDATE bans SET lifted_at = ? WHERE case_id = ? AND lifted_at IS NULL", at, caseId);
+  }
+
+  /** Lift every ban a person has in one mode, live or trial run: for a ban lifted by hand in Discord. */
+  liftBans(userId: string, shadow: boolean, at: number): void {
+    this.run(
+      "UPDATE bans SET lifted_at = ? WHERE user_id = ? AND shadow = ? AND lifted_at IS NULL",
+      at,
+      userId,
+      flag(shadow),
+    );
   }
 
   // No-contact orders -------------------------------------------------------
@@ -480,8 +527,24 @@ export class Store {
     return this.run("UPDATE scheduled SET done_at = ? WHERE id = ? AND done_at IS NULL", at, id).changes === 1;
   }
 
-  cancelScheduled(kind: ScheduledKind, userId: string, at: number): void {
-    this.run("UPDATE scheduled SET done_at = ? WHERE kind = ? AND user_id = ? AND done_at IS NULL", at, kind, userId);
+  /**
+   * Cancel a user's open scheduled actions of one mode, live or trial run. The mode is the mode of
+   * the case each action belongs to, so lifting a live ban leaves a trial-run unban due, and back.
+   */
+  cancelScheduled(kind: ScheduledKind, userId: string, shadow: boolean, at: number): void {
+    this.run(
+      `UPDATE scheduled SET done_at = ? WHERE kind = ? AND user_id = ? AND done_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM cases WHERE cases.id = scheduled.case_id AND cases.shadow <> ?)`,
+      at,
+      kind,
+      userId,
+      flag(shadow),
+    );
+  }
+
+  /** Cancel the open scheduled actions of one case. */
+  cancelScheduledOf(kind: ScheduledKind, caseId: number, at: number): void {
+    this.run("UPDATE scheduled SET done_at = ? WHERE kind = ? AND case_id = ? AND done_at IS NULL", at, kind, caseId);
   }
 
   addPending(kind: PendingKind, userId: string, caseId: number, minutes: number | null, at: number): void {
